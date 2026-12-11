@@ -141,6 +141,25 @@ localProofReady.then(ready => {
 const libraryCount = document.getElementById('libraryCount');
 const libraryResults = document.getElementById('libraryResults');
 const libraryForm = document.getElementById('librarySearch');
+const sourceDialog = document.getElementById('sourceDialog');
+const sourceText = document.getElementById('sourceText');
+
+async function showSource(article, line = 1, reference = article) {
+  document.getElementById('sourceTitle').textContent = `${reference} · ${article.toLowerCase()}.miz:${line}`;
+  const download = document.getElementById('sourceDownload');
+  download.href = `/api/library/source/${article}`;
+  download.download = `${article.toLowerCase()}.miz`;
+  sourceText.textContent = 'LOADING SOURCE…';
+  sourceDialog.showModal();
+  try {
+    const response = await fetch(download.href);
+    if (!response.ok) throw new Error('Proof source unavailable');
+    sourceText.textContent = await response.text();
+    requestAnimationFrame(() => { sourceText.scrollTop = Math.max(0, line - 3) * 19; });
+  } catch (error) { sourceText.textContent = error.message; }
+}
+
+document.getElementById('sourceClose').addEventListener('click', () => sourceDialog.close());
 
 function libraryCard(item) {
   const card = document.createElement('article');
@@ -148,23 +167,31 @@ function libraryCard(item) {
   const top = document.createElement('div');
   top.className = 'theorem-card-top';
   const origin = document.createElement('span');
-  origin.textContent = `${item.id} · ${item.article.toLowerCase()}.miz:${item.line}`;
+  origin.textContent = `${item.article.toLowerCase()}.miz:${item.line}`;
   const badge = document.createElement('span');
   badge.className = 'theorem-badge external';
   badge.textContent = 'MIZAR SOURCE';
   top.append(origin, badge);
   const title = document.createElement('h2');
-  title.textContent = item.title;
+  title.textContent = item.id;
   const claim = document.createElement('pre');
   claim.className = 'theorem-claim';
   claim.textContent = item.statement;
   const actions = document.createElement('div');
   actions.className = 'library-actions';
+  const local = document.createElement('button');
+  local.type = 'button';
+  local.textContent = 'READ PROOF SOURCE';
+  local.addEventListener('click', () => showSource(item.article, item.line, item.id));
   const view = document.createElement('a');
   view.href = `https://mizar.uwb.edu.pl/version/8.1.15_5.106.1517/html/${item.article.toLowerCase()}.html#T${item.id.split(':')[1]}`;
   view.target = '_blank';
   view.rel = 'noopener noreferrer';
-  view.textContent = 'VIEW SOURCE ↗';
+  view.textContent = 'MIZAR HTML ↗';
+  const article = document.createElement('button');
+  article.type = 'button';
+  article.textContent = 'ARTICLE';
+  article.addEventListener('click', () => setBrowse(item.article, 0));
   const copy = document.createElement('button');
   copy.type = 'button';
   copy.textContent = 'COPY #CITE';
@@ -172,7 +199,7 @@ function libraryCard(item) {
     try { await navigator.clipboard.writeText(`#cite MIZAR:${item.id}`); copy.textContent = 'COPIED'; }
     catch { copy.textContent = `#cite MIZAR:${item.id}`; }
   });
-  actions.append(view, copy);
+  actions.append(local, view, article, copy);
   card.append(top, title, claim, actions);
   return card;
 }
@@ -190,6 +217,105 @@ libraryForm.addEventListener('submit', async event => {
     if (!items.length) libraryResults.textContent = 'NO MATCHES';
   } catch (error) { libraryResults.textContent = error.message; }
 });
+
+let browseArticle = null;
+let browsePage = 0;
+let browseVersion = 0;
+const listing = document.getElementById('articleListing');
+const browseTitle = document.getElementById('browseTitle');
+const browsePosition = document.getElementById('browsePosition');
+const backButton = document.getElementById('articleBack');
+const prevButton = document.getElementById('browsePrev');
+const nextButton = document.getElementById('browseNext');
+
+function articleEntry(item) {
+  const row = document.createElement('div');
+  row.className = 'article-entry';
+  const open = document.createElement('button');
+  open.className = 'article-entry-main';
+  open.type = 'button';
+  const name = document.createElement('strong');
+  name.textContent = item.name;
+  const title = document.createElement('span');
+  title.textContent = item.title;
+  open.append(name, title);
+  open.addEventListener('click', () => setBrowse(item.name, 0));
+  const total = document.createElement('span');
+  total.className = 'article-entry-count';
+  total.textContent = `${item.theorem_count} THEOREMS`;
+  const source = document.createElement('button');
+  source.className = 'article-source-button';
+  source.type = 'button';
+  source.textContent = 'SOURCE ↗';
+  source.addEventListener('click', () => showSource(item.name));
+  row.append(open, total, source);
+  return row;
+}
+
+async function loadBrowse() {
+  const version = ++browseVersion;
+  listing.textContent = 'LOADING…';
+  browseTitle.textContent = browseArticle || 'ARTICLES';
+  backButton.hidden = !browseArticle;
+  try {
+    const request = {page: String(browsePage)};
+    if (browseArticle) request.article = browseArticle;
+    const response = await fetch('/api/library/browse', {
+      method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(request)
+    });
+    if (!response.ok) throw new Error('Could not browse Mizar library');
+    const data = await response.json();
+    if (version !== browseVersion) return;
+    browseTitle.textContent = browseArticle ? `${browseArticle} · ${data.title}` : 'ARTICLES';
+    listing.classList.toggle('theorem-gallery', Boolean(browseArticle));
+    listing.classList.toggle('library-list', !browseArticle);
+    listing.replaceChildren(...data.items.map(item => browseArticle ? libraryCard(item) : articleEntry(item)));
+    const start = data.total ? browsePage * data.page_size + 1 : 0;
+    const end = Math.min(data.total, (browsePage + 1) * data.page_size);
+    browsePosition.textContent = `${start.toLocaleString()}–${end.toLocaleString()} OF ${Number(data.total).toLocaleString()} ${browseArticle ? 'THEOREMS' : 'ARTICLES'}`;
+    prevButton.disabled = browsePage === 0;
+    nextButton.disabled = end >= data.total;
+  } catch (error) {
+    if (version !== browseVersion) return;
+    listing.textContent = error.message;
+    browsePosition.textContent = 'UNAVAILABLE';
+    prevButton.disabled = nextButton.disabled = true;
+  }
+}
+
+function setBrowse(article, page, push = true) {
+  browseArticle = article;
+  browsePage = page;
+  if (push) {
+    const url = new URL(location.href);
+    if (article) url.searchParams.set('article', article);
+    else url.searchParams.delete('article');
+    if (page) url.searchParams.set('page', String(page));
+    else url.searchParams.delete('page');
+    history.pushState(null, '', url);
+  }
+  loadBrowse();
+  document.querySelector('.library-browser').scrollIntoView({block: 'start', behavior: 'smooth'});
+}
+
+backButton.addEventListener('click', () => setBrowse(null, 0));
+prevButton.addEventListener('click', () => setBrowse(browseArticle, browsePage - 1));
+nextButton.addEventListener('click', () => setBrowse(browseArticle, browsePage + 1));
+window.addEventListener('popstate', () => {
+  const params = new URLSearchParams(location.search);
+  const article = params.get('article');
+  const page = Number(params.get('page') || 0);
+  setBrowse(article && /^[A-Z][A-Z0-9_]*$/.test(article) ? article : null,
+    Number.isSafeInteger(page) && page >= 0 ? page : 0, false);
+});
+{
+  const params = new URLSearchParams(location.search);
+  const article = params.get('article');
+  const page = Number(params.get('page') || 0);
+  browseArticle = article && /^[A-Z][A-Z0-9_]*$/.test(article) ? article : null;
+  browsePage = Number.isSafeInteger(page) && page >= 0 ? page : 0;
+  loadBrowse();
+}
 
 fetch('/api/library/stats').then(response => response.json()).then(stats => {
   libraryCount.textContent = `${Number(stats.article_count).toLocaleString()} ARTICLES · ${Number(stats.theorem_count).toLocaleString()} THEOREMS`;

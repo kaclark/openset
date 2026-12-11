@@ -37,16 +37,17 @@ text results, checks finite claims in the Proof tab, and displays a downloadable
 rendered by the C engine. No hosted Site or external service is involved.
 Browse the nine-program repository at `/examples.html`; each example opens in
 the editor.
-The `/theorems.html` page checks the claims in those examples and shows their
-finite-domain evidence or deductive rules, verdicts, and links back to the source.
+The `/theorems.html` page opens with the complete browsable Mizar article index.
+It also shows the claims in OpenSet examples with finite-domain evidence or
+deductive rules, verdicts, and links back to the source.
 
 The web app is installable as a Progressive Web App. Its service worker keeps
 the editor, examples, and engine assets available offline. The editor stores
 your current draft locally. The browser runs the same C evaluator and PNG
 renderer compiled to WebAssembly in a worker; it falls back to the HTTP and
 WebSocket server if WebAssembly cannot start. A Mizar citation can run offline
-after its theorem record has been fetched once. Library search and uncached
-Mizar records still require the server.
+after its theorem record has been fetched once. Library search, article
+browsing, and uncached Mizar records still require the server.
 
 The committed `web/settyp-wasm.js` and `.wasm` files are generated with
 Emscripten 3.1.74. Rebuild them with `make wasm` when `emcc` is installed, or:
@@ -213,8 +214,10 @@ The index is a source-level search aid, not an independent Mizar parser or
 proof checker. See [third_party/mizar/NOTICE.md](third_party/mizar/NOTICE.md)
 for provenance and license terms.
 
-Use the Theorems page to search statements or canonical `ARTICLE:number`
-identifiers. Copy a citation into an OpenSet program:
+Use the Theorems page to browse all 1,525 articles, page through every indexed
+theorem in an article, and read or download each original `.miz` proof source.
+Its source viewer jumps to the theorem's line. Search statements or canonical
+`ARTICLE:number` identifiers, then copy a citation into an OpenSet program:
 
 ```typst
 #cite MIZAR:XBOOLE_1:1
@@ -231,6 +234,9 @@ that OpenSet checks itself.
 Library API: `GET /api/library/stats`,
 `POST /api/library/search` with `{"query":"subset"}` (up to 30 results), and
 `GET /api/library/theorem/XBOOLE_1:1` for exact lookup and source links.
+`POST /api/library/browse` with `{"page":"0"}` lists 40 articles at a time;
+add `"article":"XBOOLE_1"` to page through its theorem entries. The original
+source is available at `GET /api/library/source/XBOOLE_1`.
 
 ## Expressions
 

@@ -32,7 +32,7 @@ curl -fsS "http://127.0.0.1:$port/examples.html" | grep -q 'Examples · openset'
 curl -fsS "http://127.0.0.1:$port/theorems.html" | grep -q 'Theorems · openset'
 curl -fsS "http://127.0.0.1:$port/manifest.json" >"$json"
 grep -q '"display": "standalone"' "$json"
-curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v9'
+curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v10'
 curl -fsS "http://127.0.0.1:$port/settyp-wasm.wasm" >"$png"
 test "$(od -An -tx1 -N4 "$png" | tr -d ' \n')" = '0061736d'
 curl -fsS "http://127.0.0.1:$port/icon-192.png" >"$png"
@@ -50,6 +50,31 @@ PY
 curl -fsS "http://127.0.0.1:$port/api/examples/relational" | grep -q 'cartographers'
 curl -fsS "http://127.0.0.1:$port/api/library/stats" >"$json"
 grep -q '"article_count":"1525"' "$json"
+curl -fsS -X POST "http://127.0.0.1:$port/api/library/browse" -H 'content-type: application/json' \
+  --data '{"page":"0"}' >"$json"
+SETTYP_MIZAR_JSON="$json" python3 - <<'PY'
+import json, os
+with open(os.environ['SETTYP_MIZAR_JSON']) as f: page = json.load(f)
+assert page['total'] == 1525 and len(page['items']) == 40
+assert page['items'][0]['name'] == 'ABCMIZ_0'
+PY
+curl -fsS -X POST "http://127.0.0.1:$port/api/library/browse" -H 'content-type: application/json' \
+  --data '{"page":"38"}' >"$json"
+SETTYP_MIZAR_JSON="$json" python3 - <<'PY'
+import json, os
+with open(os.environ['SETTYP_MIZAR_JSON']) as f: page = json.load(f)
+assert page['total'] == 1525 and len(page['items']) == 5
+PY
+curl -fsS -X POST "http://127.0.0.1:$port/api/library/browse" -H 'content-type: application/json' \
+  --data '{"page":"2","article":"XBOOLE_1"}' >"$json"
+SETTYP_MIZAR_JSON="$json" python3 - <<'PY'
+import json, os
+with open(os.environ['SETTYP_MIZAR_JSON']) as f: page = json.load(f)
+assert page['total'] == 116 and len(page['items']) == 36
+assert page['items'][0]['id'] == 'XBOOLE_1:81'
+PY
+curl -fsS "http://127.0.0.1:$port/api/library/source/XBOOLE_1" >"$json"
+sed -n '33p' "$json" | grep -q '^theorem'
 curl -fsS "http://127.0.0.1:$port/api/library/theorem/XBOOLE_1:1" >"$json"
 grep -q '"status":"mizar-source"' "$json"
 grep -q 'html/xboole_1.html#T1' "$json"

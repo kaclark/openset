@@ -206,15 +206,40 @@ a{color:inherit}
 .theorem-evidence .proof-verified{color:#6f6738;font-weight:700}
 .theorem-evidence .proof-failed{color:#a1463a;font-weight:700}
 .theorem-card .example-open{margin-top:2px}
-.library-section{margin-top:34px}
+.library-section{margin-top:0}
+.example-proof-section{margin-top:38px}
 .library-note{color:#6f675b;font-size:12px;line-height:1.5}
 .library-search{display:flex;gap:8px;margin:16px 0 20px}
 .library-search input{flex:1;min-width:0;padding:12px 14px;border:1px solid var(--line);background:rgba(255,255,255,.3);color:inherit;font:12px ui-monospace,SFMono-Regular,Consolas,monospace}
 .library-search button,.library-actions button{border:1px solid var(--gold-deep);background:linear-gradient(145deg,#e9c575,#aa792d);color:#211a10;font:700 11px ui-monospace,SFMono-Regular,Consolas,monospace;cursor:pointer}
 .library-search button{padding:0 20px}
-.library-actions{display:flex;align-items:center;gap:18px;margin-top:auto;padding-top:18px}
+.library-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:auto;padding-top:18px}
 .library-actions a{color:var(--gold-deep);font:700 11px ui-monospace,SFMono-Regular,Consolas,monospace;text-decoration:none}
 .library-actions button{padding:7px 9px}
+.library-browser{margin-top:24px}
+.library-browser-heading,.library-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--gold-deep);font:700 11px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.06em}
+.library-browser-heading{padding:10px 2px;border-top:1px solid var(--line)}
+.library-browser-heading button,.library-pager button{border:1px solid var(--line);background:rgba(205,161,80,.1);color:var(--gold-deep);padding:8px 10px;font:inherit;cursor:pointer}
+.library-browser-heading button[hidden]{display:none}
+.library-pager{margin-top:12px;color:var(--muted)}
+.library-pager button:disabled{opacity:.4;cursor:default}
+.library-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.article-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:10px 12px;border:1px solid var(--line);background:rgba(255,255,255,.12)}
+.article-entry-main{min-width:0;flex:1;border:0;background:none;color:inherit;text-align:left;cursor:pointer}
+.article-entry-main strong{display:block;color:var(--gold-deep);font:700 12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
+.article-entry-main span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:12px/1.5 Georgia,"Times New Roman",serif}
+.article-entry-count{white-space:nowrap;color:var(--muted);font:700 10px ui-monospace,SFMono-Regular,Consolas,monospace}
+.article-source-button{border:0;background:none;color:var(--gold-deep);font:700 10px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap;cursor:pointer}
+.library-list .theorem-card{min-height:190px}
+.source-dialog{width:min(1100px,calc(100% - 28px));max-width:none;max-height:88vh;padding:0;border:1px solid var(--line);background:#f7f3ea;color:#302a22;box-shadow:0 24px 80px rgba(0,0,0,.35)}
+.source-dialog::backdrop{background:rgba(15,12,9,.7);backdrop-filter:blur(5px)}
+.source-dialog-bar{display:flex;align-items:center;gap:16px;padding:10px 14px;border-bottom:1px solid var(--line);font:700 11px ui-monospace,SFMono-Regular,Consolas,monospace}
+.source-dialog-bar strong{flex:1;color:var(--gold-deep)}
+.source-dialog-bar a{color:var(--gold-deep);text-decoration:none}
+.source-dialog-bar button{border:0;background:none;color:inherit;font:24px/1 Georgia,serif;cursor:pointer}
+.source-text{height:min(72vh,760px);margin:0;padding:18px;overflow:auto;white-space:pre;color:inherit;font:12px/19px ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2}
+:root[data-theme="dark"] .article-entry{background:rgba(6,8,10,.15)}
+:root[data-theme="dark"] .source-dialog{background:#211c17;color:#e9ddc8}
 .settings-row[hidden]{display:none}
 :root[data-theme="dark"] .library-note{color:#c0b49e}
 :root[data-theme="dark"] .library-search input{background:rgba(6,8,10,.2);color:#f3e5c9}
@@ -334,7 +359,8 @@ footer{display:flex;justify-content:space-between;margin-top:52px;padding:17px 4
   .result-actions{gap:8px}
   .tab{padding:0 11px}
   .result-bar{padding-right:9px}
-  .example-gallery,.theorem-gallery{grid-template-columns:1fr}
+  .example-gallery,.theorem-gallery,.library-list{grid-template-columns:1fr}
+  .library-pager{font-size:9px}
   .example-code{min-height:150px}
 }
 @media(max-width:380px){

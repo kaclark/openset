@@ -26,15 +26,26 @@
     <div class="settings-row"><span>APPEARANCE</span><button id="themeToggle" class="theme-choice" type="button" aria-label="Switch to dark mode" aria-pressed="false">DARK MODE</button></div>
     <div class="settings-row" id="installRow" hidden><span>APP</span><button id="installApp" class="theme-choice" type="button">INSTALL OPENSET</button></div>
   </dialog>
+  <dialog id="sourceDialog" class="source-dialog" aria-labelledby="sourceTitle">
+    <div class="source-dialog-bar"><strong id="sourceTitle">MIZAR SOURCE</strong><a id="sourceDownload" download>DOWNLOAD .MIZ</a><button id="sourceClose" type="button" aria-label="Close source viewer">×</button></div>
+    <pre id="sourceText" class="source-text"></pre>
+  </dialog>
   <div class="shell">
     <main class="theorems-page" aria-label="Theorem repository">
-      <div class="theorems-status"><span>PROOFS &amp; FINITE CHECKS</span><span id="theoremCount" aria-live="polite">CHECKING CLAIMS…</span></div>
-      <div id="theorems" class="theorem-gallery" aria-live="polite"></div>
       <section class="library-section" aria-label="Mizar Mathematical Library">
         <div class="theorems-status"><span>MIZAR MATHEMATICAL LIBRARY</span><span id="libraryCount">LOADING…</span></div>
-        <p class="library-note">Search the pinned Mizar source. Citations reference externally verified work; OpenSet does not recheck these proofs.</p>
+        <p class="library-note">Browse original proof articles and theorem statements from the pinned Mizar source. OpenSet cites these proofs but does not recheck them.</p>
         <form id="librarySearch" class="library-search"><input id="libraryQuery" type="search" maxlength="120" placeholder="ARTICLE:NUMBER or theorem text" aria-label="Search Mizar theorems" required><button type="submit">SEARCH ↗</button></form>
         <div id="libraryResults" class="theorem-gallery" aria-live="polite"></div>
+        <div class="library-browser">
+          <div class="library-browser-heading"><button id="articleBack" type="button" hidden>← ALL ARTICLES</button><span id="browseTitle">ARTICLES</span></div>
+          <div id="articleListing" class="library-list" aria-live="polite"></div>
+          <div class="library-pager"><button id="browsePrev" type="button">← PREVIOUS</button><span id="browsePosition">LOADING…</span><button id="browseNext" type="button">NEXT →</button></div>
+        </div>
+      </section>
+      <section class="example-proof-section" aria-label="OpenSet example checks">
+        <div class="theorems-status"><span>OPENSET EXAMPLE CHECKS</span><span id="theoremCount" aria-live="polite">CHECKING CLAIMS…</span></div>
+        <div id="theorems" class="theorem-gallery" aria-live="polite"></div>
       </section>
     </main>
     <footer><span>openset</span></footer>

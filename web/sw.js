@@ -1,4 +1,4 @@
-const CACHE = 'openset-shell-v9';
+const CACHE = 'openset-shell-v10';
 const SHELL = [
   '/', '/index.html', '/examples.html', '/theorems.html',
   '/style.css', '/theme.js', '/pwa.js', '/app.js', '/examples.js',

@@ -195,6 +195,11 @@ static bool valid_mizar_id(const char *id) {
   while (*id >= '0' && *id <= '9') id++;
   return *id == 0;
 }
+static bool valid_article(const char *name) {
+  if (*name < 'A' || *name > 'Z') return false;
+  while ((*name >= 'A' && *name <= 'Z') || (*name >= '0' && *name <= '9') || *name == '_') name++;
+  return *name == 0;
+}
 static FIOBJ theorem_object(sqlite3_stmt *stmt) {
   FIOBJ obj = fiobj_hash_new();
   obj_string(obj, "id", column(stmt, 0));
@@ -263,20 +268,104 @@ static void library_search(fio_http_s *h, sqlite3 *db) {
   sqlite3_finalize(stmt); fiobj_free(parsed);
   send_object(h, 200, results);
 }
+static void library_browse(fio_http_s *h, sqlite3 *db) {
+  size_t len = fio_http_body_length(h);
+  if (!len || len > 512) { send_error(h, 400, "Expected a small JSON browse request"); return; }
+  fio_http_body_seek(h, 0); fio_str_info_s body = fio_http_body_read(h, len);
+  FIOBJ parsed = fiobj_json_parse2(body.buf, body.len, NULL);
+  if (!FIOBJ_TYPE_IS(parsed, FIOBJ_T_HASH)) { fiobj_free(parsed); send_error(h, 400, "Expected a JSON object"); return; }
+  FIOBJ page_field = fiobj_hash_get2(parsed, "page", 4);
+  FIOBJ article_field = fiobj_hash_get2(parsed, "article", 7);
+  if (!FIOBJ_TYPE_IS(page_field, FIOBJ_T_STRING)) { fiobj_free(parsed); send_error(h, 400, "Expected page as a string"); return; }
+  fio_str_info_s page_value = fiobj_str_info(page_field);
+  if (!page_value.len || page_value.len > 5) { fiobj_free(parsed); send_error(h, 400, "Invalid page"); return; }
+  int64_t page = 0;
+  for (size_t i = 0; i < page_value.len; ++i) {
+    if (page_value.buf[i] < '0' || page_value.buf[i] > '9') { fiobj_free(parsed); send_error(h, 400, "Invalid page"); return; }
+    page = page * 10 + page_value.buf[i] - '0';
+  }
+  bool by_article = !FIOBJ_IS_INVALID(article_field);
+  char article[101] = {0};
+  if (by_article) {
+    if (!FIOBJ_TYPE_IS(article_field, FIOBJ_T_STRING)) { fiobj_free(parsed); send_error(h, 400, "Invalid article"); return; }
+    fio_str_info_s value = fiobj_str_info(article_field);
+    if (!value.len || value.len >= sizeof(article)) { fiobj_free(parsed); send_error(h, 400, "Invalid article"); return; }
+    memcpy(article, value.buf, value.len); article[value.len] = 0;
+    if (!valid_article(article)) { fiobj_free(parsed); send_error(h, 400, "Invalid article"); return; }
+  }
+  fiobj_free(parsed);
+  sqlite3_stmt *stmt = NULL;
+  FIOBJ obj = fiobj_hash_new();
+  FIOBJ items = fiobj_array_new();
+  const int64_t page_size = 40;
+  obj_number(obj, "page", page);
+  obj_number(obj, "page_size", page_size);
+  if (by_article) {
+    if (sqlite3_prepare_v2(db, "SELECT title FROM articles WHERE name=?", -1, &stmt, NULL) != SQ_OK) goto browse_error;
+    sqlite3_bind_text(stmt, 1, article, -1, NULL);
+    if (sqlite3_step(stmt) != SQ_ROW) { sqlite3_finalize(stmt); fiobj_free(items); fiobj_free(obj); send_error(h, 404, "Mizar article not found"); return; }
+    obj_string(obj, "title", column(stmt, 0)); sqlite3_finalize(stmt); stmt = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM theorems WHERE article=?", -1, &stmt, NULL) != SQ_OK) goto browse_error;
+    sqlite3_bind_text(stmt, 1, article, -1, NULL);
+    if (sqlite3_step(stmt) != SQ_ROW) goto browse_error;
+    obj_number(obj, "total", sqlite3_column_int64(stmt, 0)); sqlite3_finalize(stmt); stmt = NULL;
+    obj_string(obj, "article", article);
+    if (sqlite3_prepare_v2(db, "SELECT t.id,t.article,t.statement,t.line,a.title FROM theorems t JOIN articles a ON a.name=t.article WHERE t.article=? ORDER BY t.ordinal LIMIT ? OFFSET ?", -1, &stmt, NULL) != SQ_OK) goto browse_error;
+    sqlite3_bind_text(stmt, 1, article, -1, NULL);
+    sqlite3_bind_int64(stmt, 2, page_size); sqlite3_bind_int64(stmt, 3, page * page_size);
+    while (sqlite3_step(stmt) == SQ_ROW) fiobj_array_push(items, theorem_object(stmt));
+  } else {
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM articles", -1, &stmt, NULL) != SQ_OK) goto browse_error;
+    if (sqlite3_step(stmt) != SQ_ROW) goto browse_error;
+    obj_number(obj, "total", sqlite3_column_int64(stmt, 0)); sqlite3_finalize(stmt); stmt = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT a.name,a.title,(SELECT COUNT(*) FROM theorems t WHERE t.article=a.name) FROM articles a ORDER BY a.name LIMIT ? OFFSET ?", -1, &stmt, NULL) != SQ_OK) goto browse_error;
+    sqlite3_bind_int64(stmt, 1, page_size); sqlite3_bind_int64(stmt, 2, page * page_size);
+    while (sqlite3_step(stmt) == SQ_ROW) {
+      FIOBJ entry = fiobj_hash_new();
+      obj_string(entry, "name", column(stmt, 0)); obj_string(entry, "title", column(stmt, 1));
+      obj_number(entry, "theorem_count", sqlite3_column_int64(stmt, 2));
+      fiobj_array_push(items, entry);
+    }
+  }
+  sqlite3_finalize(stmt);
+  fiobj_hash_set2(obj, "items", 5, items);
+  send_object(h, 200, obj);
+  return;
+browse_error:
+  if (stmt) sqlite3_finalize(stmt);
+  fiobj_free(items); fiobj_free(obj); send_error(h, 500, "Mizar browse query failed");
+}
+static void library_source(fio_http_s *h, const char *article) {
+  if (!valid_article(article) || strlen(article) > 100) { send_error(h, 400, "Invalid Mizar article"); return; }
+  char path[180]; size_t n = strlen(article);
+  memcpy(path, "third_party/mizar/mml/", 22);
+  for (size_t i = 0; i < n; ++i) path[22 + i] = (char)tolower((unsigned char)article[i]);
+  memcpy(path + 22 + n, ".miz", 5);
+  size_t len = 0; char *body = read_file(path, 2 * 1048576, &len);
+  if (!body) { send_error(h, 404, "Mizar source not found"); return; }
+  send_text(h, 200, "text/plain; charset=utf-8", body, len);
+}
 static void publish_activity(void) {
   static char message[] = "{\"type\":\"activity\",\"message\":\"A run finished\"}";
   fio_pubsub_publish(.channel = FIO_BUF_INFO1("runs"), .message = FIO_BUF_INFO2(message, sizeof(message) - 1));
 }
 static void on_http(fio_http_s *h) {
   fio_str_info_s request_path = fio_http_path(h);
+  if (fio_http_method_is_get(h) && request_path.len > 20 && !memcmp(request_path.buf, "/api/library/source/", 20)) {
+    char article[101]; size_t n = request_path.len - 20;
+    if (n >= sizeof(article)) send_error(h, 400, "Mizar article is too long");
+    else { memcpy(article, request_path.buf + 20, n); article[n] = 0; library_source(h, article); }
+    return;
+  }
   if ((fio_http_method_is_get(h) && (path_is(h, "/api/library/stats") ||
        (request_path.len > 21 && !memcmp(request_path.buf, "/api/library/theorem/", 21)))) ||
-      (fio_http_method_is_post(h) && path_is(h, "/api/library/search"))) {
+      (fio_http_method_is_post(h) && (path_is(h, "/api/library/search") || path_is(h, "/api/library/browse")))) {
     if (fio_http_method_is_post(h) && !origin_allowed(h)) { send_error(h, 403, "Origin is not allowed"); return; }
     sqlite3 *db = library_open();
     if (!db) { send_error(h, 503, "Mizar index unavailable"); return; }
     if (path_is(h, "/api/library/stats")) library_stats(h, db);
     else if (path_is(h, "/api/library/search")) library_search(h, db);
+    else if (path_is(h, "/api/library/browse")) library_browse(h, db);
     else {
       char id[160]; size_t n = request_path.len - 21;
       if (n >= sizeof(id)) send_error(h, 400, "Mizar reference is too long");
