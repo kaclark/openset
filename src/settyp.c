@@ -470,7 +470,51 @@ static void add_render_row(const char *name,const char *expression,Value value,b
   print_to(stream,value);fclose(stream);
 }
 static char *trim(char *s){while(isspace((unsigned char)*s))s++;size_t n=strlen(s);while(n&&isspace((unsigned char)s[n-1]))s[--n]=0;return s;}
+static size_t citation_count=0;
+static void cite_mizar(char *input){
+  char *comment=strstr(input,"//");if(comment)*comment=0;
+  char *citation=trim(input);
+  if(strncmp(citation,"MIZAR:",6))die("Mizar citation must start with MIZAR:");
+  const char *id=citation+6,*p=id;
+  if(!(*p>='A'&&*p<='Z'))die("invalid Mizar article in citation");
+  while((*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='_')p++;
+  if(*p++!=':')die("Mizar citation must be ARTICLE:number");
+  if(!isdigit((unsigned char)*p))die("invalid Mizar theorem number");
+  while(isdigit((unsigned char)*p))p++;
+  if(*p)die("unexpected text after Mizar citation");
+  const char *path=getenv("OPENSET_MML_DB");if(!path)path="third_party/mizar/mml.sqlite";
+  sqlite3 *db=NULL;
+  if(sqlite3_open_v2(path,&db,SQ_OPEN_READONLY,NULL)!=SQ_OK)
+    die("Mizar index unavailable: %s",path);
+  sqlite3_stmt *stmt=NULL;
+  if(sqlite3_prepare_v2(db,"SELECT statement,line FROM theorems WHERE id=?",-1,&stmt,NULL)!=SQ_OK)
+    die("Mizar index query failed: %s",sqlite3_errmsg(db));
+  sqlite3_bind_text(stmt,1,id,-1,NULL);
+  if(sqlite3_step(stmt)!=SQ_ROW)die("Mizar theorem not found: %s",id);
+  const char *statement=(const char*)sqlite3_column_text(stmt,0);
+  long long line=(long long)sqlite3_column_int64(stmt,1);
+  citation_count++;
+  if(prove_mode){
+    char *article=slice(id,(size_t)(strchr(id,':')-id));
+    for(char *q=article;*q;q++)*q=(char)tolower((unsigned char)*q);
+    printf("CITATION MIZAR:%s\nCLAIM %s\n  source: mml/%s.miz:%lld\nVERDICT EXTERNAL\n\n",
+           id,statement,article,line);
+    free(article);
+  }
+  if(png_mode){
+    RenderRow *next=realloc(rows,(row_count+1)*sizeof(*rows));if(!next)die("out of memory");rows=next;
+    RenderRow *row=&rows[row_count++];row->binding=false;
+    size_t n=strlen(id)+strlen(statement)+32;row->source=xcalloc(n,1);
+    snprintf(row->source,n,"Mizar %s: %s",id,statement);
+    row->result=strdup("EXTERNAL CITATION");
+  }
+  if(typst_output){
+    fprintf(typst_output,"*Mizar citation:* `MIZAR:%s` (source line %lld).\n\n",id,line);
+  }
+  sqlite3_finalize(stmt);sqlite3_close(db);
+}
 static void run_line(char *line,Binding **env){char *s=trim(line);if(!*s||!strncmp(s,"//",2))return;
+  if(!strncmp(s,"#cite ",6)){cite_mizar(s+6);return;}
   bool assignment=false,show=true,claim=false,step=false;char *name=NULL,*theorem_name=NULL;
   if(!strncmp(s,"#let ",5)){assignment=true;show=false;s=trim(s+5);char *q=s;if(!isalpha((unsigned char)*q)&&*q!='_')die("invalid binding name");while(isalnum((unsigned char)*q)||*q=='_')q++;name=slice(s,q-s);s=trim(q);if(*s++!='=')die("expected = after binding name");s=trim(s);}
   else if(!strncmp(s,"#eval ",6))s=trim(s+6);
@@ -524,7 +568,7 @@ int main(int argc,char **argv){const char *input=NULL,*output=NULL;
     if(rename(typst_temp_path,output))die("cannot install %s",output);
     free(typst_temp_path);typst_temp_path=NULL;
   }
-  if(prove_mode&&!proof_count)puts("No claims to verify. Add #assert or #theorem to the source.");
+  if(prove_mode&&!proof_count&&!citation_count)puts("No claims to verify. Add #assert or #theorem to the source.");
   for(size_t i=0;i<row_count;i++){free(rows[i].source);free(rows[i].result);}free(rows);
   while(proof_facts){ProofFact *next=proof_facts->next;free(proof_facts->name);free_node(proof_facts->statement);free(proof_facts);proof_facts=next;}
   while(env){Binding *next=env->next;release(env->v);free((char*)env->name);free(env);env=next;}return proof_failed?1:0;}

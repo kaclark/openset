@@ -37,11 +37,23 @@ SETTYP_CATALOG="$json" python3 - <<'PY'
 import json, os
 with open(os.environ["SETTYP_CATALOG"]) as f:
     catalog = json.load(f)
-assert len(catalog) == 8
-assert {item["slug"] for item in catalog} == {"sets", "proofs", "deduction", "lists", "algebra", "logic", "joins", "relational"}
+assert len(catalog) == 9
+assert {item["slug"] for item in catalog} == {"sets", "proofs", "deduction", "mizar", "lists", "algebra", "logic", "joins", "relational"}
 PY
 curl -fsS "http://127.0.0.1:$port/api/examples/relational" | grep -q 'cartographers'
-for name in sets proofs deduction lists algebra logic joins relational; do
+curl -fsS "http://127.0.0.1:$port/api/library/stats" >"$json"
+grep -q '"article_count":"1525"' "$json"
+curl -fsS "http://127.0.0.1:$port/api/library/theorem/XBOOLE_1:1" >"$json"
+grep -q '"status":"mizar-source"' "$json"
+grep -q 'html/xboole_1.html#T1' "$json"
+curl -fsS -X POST "http://127.0.0.1:$port/api/library/search" -H 'content-type: application/json' \
+  --data '{"query":"XBOOLE_1:1"}' >"$json"
+SETTYP_MIZAR_JSON="$json" python3 - <<'PY'
+import json, os
+with open(os.environ['SETTYP_MIZAR_JSON']) as f: results = json.load(f)
+assert len(results) == 1 and results[0]['id'] == 'XBOOLE_1:1'
+PY
+for name in sets proofs deduction mizar lists algebra logic joins relational; do
   curl -fsS "http://127.0.0.1:$port/api/examples/$name" | grep -q '^#'
 done
 curl -fsS -X POST "http://127.0.0.1:$port/api/eval" -H 'content-type: application/json' \
@@ -55,6 +67,10 @@ curl -fsS -X POST "http://127.0.0.1:$port/api/prove" -H 'content-type: applicati
   --data '{"source":"#step a = $ X = X $ by refl\n#theorem t = $ X = X $ by exact a"}' >"$json"
 grep -q 'THEOREM t' "$json"
 grep -q 'VERDICT PROVED' "$json"
+curl -fsS -X POST "http://127.0.0.1:$port/api/prove" -H 'content-type: application/json' \
+  --data '{"source":"#cite MIZAR:XBOOLE_1:1"}' >"$json"
+grep -q 'VERDICT EXTERNAL' "$json"
+if grep -q 'VERDICT PROVED' "$json"; then exit 1; fi
 curl -fsS -X POST "http://127.0.0.1:$port/api/export-typst" -H 'content-type: application/json' \
   --data '{"source":"#step a = $ X = X $ by refl\n#theorem t = $ X = X $ by exact a"}' >"$json"
 grep -q '^= OpenSet deductive proof' "$json"

@@ -186,10 +186,35 @@ symbolic names, and it reports `VERDICT PROVED` rather than the finite checkerâ€
 checked deductive steps; `--png` renders them using the C renderer.
 
 The finite mode is bounded verification by execution, not a general proof assistant.
-[Mizar](https://en.wikipedia.org/wiki/Mizar_system) checks authored deductions
-with a formal logic and reusable mathematical library. openset does not yet
-import Mizar articles or its library, check arbitrary first-order formulas,
-or prove claims over infinite domains.
+
+## Mizar Mathematical Library
+
+The pinned Mizar release `8.1.15_5.106.1517` is included in
+`third_party/mizar/mml/`: 1,525 original `.miz` articles containing their
+proof sources. Run `make mml-index` to rebuild the ignored SQLite index. It
+indexes 76,668 theorem declarations and 858,162 source citation occurrences.
+The index is a source-level search aid, not an independent Mizar parser or
+proof checker. See [third_party/mizar/NOTICE.md](third_party/mizar/NOTICE.md)
+for provenance and license terms.
+
+Use the Theorems page to search statements or canonical `ARTICLE:number`
+identifiers. Copy a citation into an OpenSet program:
+
+```typst
+#cite MIZAR:XBOOLE_1:1
+```
+
+`./settyp --prove examples/mizar.typ` reports the imported statement and its
+source line with `VERDICT EXTERNAL`. `--png` renders the reference, and
+`--export-typst` includes it in an export. The C checker confirms that the
+reference exists in the pinned index. It does **not** parse the Mizar proof,
+recheck it, or admit the statement as a premise for OpenSet's deductive rules.
+The `examples/mizar.typ` program pairs a citation with a separate finite claim
+that OpenSet checks itself.
+
+Library API: `GET /api/library/stats`,
+`POST /api/library/search` with `{"query":"subset"}` (up to 30 results), and
+`GET /api/library/theorem/XBOOLE_1:1` for exact lookup and source links.
 
 ## Expressions
 

@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "sqlite_abi.h"
 
 enum { SOURCE_LIMIT = 32768, REQUEST_LIMIT = SOURCE_LIMIT * 6 + 1024,
        OUTPUT_LIMIT = 1048576, IMAGE_LIMIT = 8 * 1048576, RUN_TIMEOUT_MS = 5000 };
@@ -159,11 +160,130 @@ static void send_error(fio_http_s *h, int status, const char *message) {
   size_t len; char *json = json_result(0, message, strlen(message), 0, &len);
   send_text(h, status, "application/json; charset=utf-8", json, len);
 }
+static sqlite3 *library_open(void) {
+  const char *path = getenv("OPENSET_MML_DB");
+  if (!path || !*path) path = "third_party/mizar/mml.sqlite";
+  sqlite3 *db = NULL;
+  if (sqlite3_open_v2(path, &db, SQ_OPEN_READONLY, NULL) != SQ_OK) {
+    if (db) sqlite3_close(db);
+    return NULL;
+  }
+  return db;
+}
+static void obj_string(FIOBJ obj, const char *key, const char *value) {
+  fiobj_hash_set2(obj, key, strlen(key), fiobj_str_new_cstr(value ? value : "", value ? strlen(value) : 0));
+}
+static void obj_number(FIOBJ obj, const char *key, long long value) {
+  fiobj_hash_set2(obj, key, strlen(key), fiobj_num_new(value));
+}
+static void send_object(fio_http_s *h, int status, FIOBJ obj) {
+  FIOBJ json = fiobj2json(FIOBJ_INVALID, obj, 0);
+  fio_str_info_s info = fiobj_str_info(json);
+  char *body = malloc(info.len + 1); if (!body) exit(1);
+  memcpy(body, info.buf, info.len); body[info.len] = 0;
+  fiobj_free(json); fiobj_free(obj);
+  send_text(h, status, "application/json; charset=utf-8", body, info.len);
+}
+static const char *column(sqlite3_stmt *stmt, int index) {
+  const unsigned char *value = sqlite3_column_text(stmt, index);
+  return value ? (const char *)value : "";
+}
+static bool valid_mizar_id(const char *id) {
+  if (*id < 'A' || *id > 'Z') return false;
+  while ((*id >= 'A' && *id <= 'Z') || (*id >= '0' && *id <= '9') || *id == '_') id++;
+  if (*id++ != ':' || *id < '1' || *id > '9') return false;
+  while (*id >= '0' && *id <= '9') id++;
+  return *id == 0;
+}
+static FIOBJ theorem_object(sqlite3_stmt *stmt) {
+  FIOBJ obj = fiobj_hash_new();
+  obj_string(obj, "id", column(stmt, 0));
+  obj_string(obj, "article", column(stmt, 1));
+  obj_string(obj, "statement", column(stmt, 2));
+  obj_number(obj, "line", sqlite3_column_int64(stmt, 3));
+  obj_string(obj, "title", column(stmt, 4));
+  obj_string(obj, "status", "mizar-source");
+  return obj;
+}
+static void library_stats(fio_http_s *h, sqlite3 *db) {
+  sqlite3_stmt *stmt = NULL;
+  if (sqlite3_prepare_v2(db, "SELECT key,value FROM meta", -1, &stmt, NULL) != SQ_OK) {
+    send_error(h, 500, "Mizar index query failed"); return;
+  }
+  FIOBJ obj = fiobj_hash_new();
+  while (sqlite3_step(stmt) == SQ_ROW) obj_string(obj, column(stmt, 0), column(stmt, 1));
+  sqlite3_finalize(stmt);
+  send_object(h, 200, obj);
+}
+static void library_detail(fio_http_s *h, sqlite3 *db, const char *id) {
+  if (!valid_mizar_id(id)) { send_error(h, 400, "Expected ARTICLE:number"); return; }
+  sqlite3_stmt *stmt = NULL;
+  const char *sql = "SELECT t.id,t.article,t.statement,t.line,a.title FROM theorems t JOIN articles a ON a.name=t.article WHERE t.id=?";
+  if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQ_OK) { send_error(h, 500, "Mizar index query failed"); return; }
+  sqlite3_bind_text(stmt, 1, id, -1, NULL);
+  if (sqlite3_step(stmt) != SQ_ROW) { sqlite3_finalize(stmt); send_error(h, 404, "Mizar theorem not found"); return; }
+  FIOBJ obj = theorem_object(stmt);
+  char url[256]; const char *article = column(stmt, 1);
+  size_t n = strlen(article); if (n > 100) n = 100;
+  char lower[101]; memcpy(lower, article, n); lower[n] = 0;
+  for (size_t i = 0; i < n; ++i) if (lower[i] >= 'A' && lower[i] <= 'Z') lower[i] += 'a' - 'A';
+  /* Source and HTML links preserve the pinned Mizar release. */
+  snprintf(url, sizeof(url), "https://mizar.uwb.edu.pl/version/8.1.15_5.106.1517/html/%s.html#T%s", lower, strchr(id, ':') + 1);
+  obj_string(obj, "proof_url", url);
+  snprintf(url, sizeof(url), "https://mizar.uwb.edu.pl/version/8.1.15_5.106.1517/mml/%s.miz", lower);
+  obj_string(obj, "source_url", url);
+  sqlite3_finalize(stmt);
+  send_object(h, 200, obj);
+}
+static void library_search(fio_http_s *h, sqlite3 *db) {
+  size_t len = fio_http_body_length(h);
+  if (len > 2048) { send_error(h, 413, "Search is too large"); return; }
+  fio_http_body_seek(h, 0); fio_str_info_s body = fio_http_body_read(h, len);
+  FIOBJ parsed = fiobj_json_parse2(body.buf, body.len, NULL);
+  FIOBJ field = FIOBJ_TYPE_IS(parsed, FIOBJ_T_HASH) ? fiobj_hash_get2(parsed, "query", 5) : FIOBJ_INVALID;
+  if (!FIOBJ_TYPE_IS(field, FIOBJ_T_STRING)) { fiobj_free(parsed); send_error(h, 400, "Expected JSON query string"); return; }
+  fio_str_info_s query = fiobj_str_info(field);
+  if (!query.len || query.len > 120 || memchr(query.buf, 0, query.len)) { fiobj_free(parsed); send_error(h, 400, "Search must contain 1 to 120 characters"); return; }
+  char term[121]; memcpy(term, query.buf, query.len); term[query.len] = 0;
+  bool exact = valid_mizar_id(term);
+  char pattern[250]; size_t used = 0; if (!exact) pattern[used++] = '%';
+  for (size_t i = 0; i < query.len; ++i) {
+    if (!exact && (query.buf[i] == '%' || query.buf[i] == '_' || query.buf[i] == '\\')) pattern[used++] = '\\';
+    pattern[used++] = query.buf[i];
+  }
+  if (!exact) pattern[used++] = '%'; pattern[used] = 0;
+  sqlite3_stmt *stmt = NULL;
+  const char *sql = exact ?
+    "SELECT t.id,t.article,t.statement,t.line,a.title FROM theorems t JOIN articles a ON a.name=t.article WHERE t.id=?" :
+    "SELECT t.id,t.article,t.statement,t.line,a.title FROM theorems t JOIN articles a ON a.name=t.article WHERE t.id LIKE ? ESCAPE '\\' OR a.title LIKE ? ESCAPE '\\' OR t.statement LIKE ? ESCAPE '\\' LIMIT 30";
+  if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQ_OK) { fiobj_free(parsed); send_error(h, 500, "Mizar search failed"); return; }
+  for (int i = 1; i <= (exact ? 1 : 3); ++i) sqlite3_bind_text(stmt, i, pattern, -1, NULL);
+  FIOBJ results = fiobj_array_new();
+  while (sqlite3_step(stmt) == SQ_ROW) fiobj_array_push(results, theorem_object(stmt));
+  sqlite3_finalize(stmt); fiobj_free(parsed);
+  send_object(h, 200, results);
+}
 static void publish_activity(void) {
   static char message[] = "{\"type\":\"activity\",\"message\":\"A run finished\"}";
   fio_pubsub_publish(.channel = FIO_BUF_INFO1("runs"), .message = FIO_BUF_INFO2(message, sizeof(message) - 1));
 }
 static void on_http(fio_http_s *h) {
+  fio_str_info_s request_path = fio_http_path(h);
+  if ((fio_http_method_is_get(h) && (path_is(h, "/api/library/stats") ||
+       (request_path.len > 21 && !memcmp(request_path.buf, "/api/library/theorem/", 21)))) ||
+      (fio_http_method_is_post(h) && path_is(h, "/api/library/search"))) {
+    if (fio_http_method_is_post(h) && !origin_allowed(h)) { send_error(h, 403, "Origin is not allowed"); return; }
+    sqlite3 *db = library_open();
+    if (!db) { send_error(h, 503, "Mizar index unavailable"); return; }
+    if (path_is(h, "/api/library/stats")) library_stats(h, db);
+    else if (path_is(h, "/api/library/search")) library_search(h, db);
+    else {
+      char id[160]; size_t n = request_path.len - 21;
+      if (n >= sizeof(id)) send_error(h, 400, "Mizar reference is too long");
+      else { memcpy(id, request_path.buf + 21, n); id[n] = 0; library_detail(h, db, id); }
+    }
+    sqlite3_close(db); return;
+  }
   if (fio_http_method_is_get(h) && path_is(h, "/api/health")) {
     char *body = strdup("{\"ok\":true,\"engine\":\"openset\",\"server\":\"facil.io\"}");
     send_text(h, 200, "application/json; charset=utf-8", body, strlen(body)); return;
@@ -177,6 +297,7 @@ static void on_http(fio_http_s *h) {
     {"/api/examples/sets", "examples/sets.typ"},
     {"/api/examples/proofs", "examples/proofs.typ"},
     {"/api/examples/deduction", "examples/deduction.typ"},
+    {"/api/examples/mizar", "examples/mizar.typ"},
     {"/api/examples/lists", "examples/lists.typ"},
     {"/api/examples/algebra", "examples/algebra.typ"},
     {"/api/examples/logic", "examples/logic.typ"},

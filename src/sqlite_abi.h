@@ -18,6 +18,7 @@ int64_t sqlite3_column_int64(sqlite3_stmt *, int);
 const unsigned char *sqlite3_column_text(sqlite3_stmt *, int);
 int sqlite3_column_bytes(sqlite3_stmt *, int);
 int sqlite3_step(sqlite3_stmt *);
+int sqlite3_bind_text(sqlite3_stmt *, int, const char *, int, void (*)(void *));
 
 enum { SQ_OK=0, SQ_INTEGER=1, SQ_TEXT=3, SQ_ROW=100, SQ_DONE=101, SQ_OPEN_READONLY=1 };
 #endif

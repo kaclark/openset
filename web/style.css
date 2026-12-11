@@ -205,6 +205,18 @@ a{color:inherit}
 .theorem-evidence .proof-verified{color:#6f6738;font-weight:700}
 .theorem-evidence .proof-failed{color:#a1463a;font-weight:700}
 .theorem-card .example-open{margin-top:2px}
+.library-section{margin-top:34px}
+.library-note{color:#6f675b;font-size:12px;line-height:1.5}
+.library-search{display:flex;gap:8px;margin:16px 0 20px}
+.library-search input{flex:1;min-width:0;padding:12px 14px;border:1px solid var(--line);background:rgba(255,255,255,.3);color:inherit;font:12px ui-monospace,SFMono-Regular,Consolas,monospace}
+.library-search button,.library-actions button{border:1px solid var(--gold-deep);background:linear-gradient(145deg,#e9c575,#aa792d);color:#211a10;font:700 11px ui-monospace,SFMono-Regular,Consolas,monospace;cursor:pointer}
+.library-search button{padding:0 20px}
+.library-actions{display:flex;align-items:center;gap:18px;margin-top:auto;padding-top:18px}
+.library-actions a{color:var(--gold-deep);font:700 11px ui-monospace,SFMono-Regular,Consolas,monospace;text-decoration:none}
+.library-actions button{padding:7px 9px}
+:root[data-theme="dark"] .library-note{color:#c0b49e}
+:root[data-theme="dark"] .library-search input{background:rgba(6,8,10,.2);color:#f3e5c9}
+:root[data-theme="dark"] .library-actions a{color:#f3c77d}
 footer{display:flex;justify-content:space-between;margin-top:52px;padding:17px 4px 26px;border-top:1px solid rgba(178,155,117,.44);color:#998e7d;font:italic 14px/1 Georgia,"Times New Roman",serif}
 .nav a,.connection,.tab,.result-actions,.run-button,.example-card-top,.example-open{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
 :root[data-theme="dark"]{

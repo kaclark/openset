@@ -31,6 +31,7 @@ function claimCard(block, item, index) {
   const claim = lines.shift() || '';
   const verdict = lines.pop() || '';
   const proved = verdict === 'VERDICT PROVED';
+  const external = verdict === 'VERDICT EXTERNAL';
   const passed = proved || verdict === 'VERDICT VERIFIED';
   const article = document.createElement('article');
   article.className = 'theorem-card';
@@ -40,12 +41,12 @@ function claimCard(block, item, index) {
   const origin = document.createElement('span');
   origin.textContent = `${String(index + 1).padStart(2, '0')} / ${item.slug}.typ`;
   const badge = document.createElement('span');
-  badge.className = `theorem-badge ${passed ? 'verified' : 'failed'}`;
-  badge.textContent = passed ? (proved ? 'PROVED' : 'VERIFIED') : 'FAILED';
+  badge.className = `theorem-badge ${external ? 'external' : passed ? 'verified' : 'failed'}`;
+  badge.textContent = external ? 'MIZAR SOURCE' : passed ? (proved ? 'PROVED' : 'VERIFIED') : 'FAILED';
   top.append(origin, badge);
 
   const title = document.createElement('h2');
-  title.textContent = heading.replace(/^THEOREM /, '').replace(/^ASSERTION /, 'Assertion ').replace(/^STEP /, 'Step ');
+  title.textContent = heading.replace(/^THEOREM /, '').replace(/^ASSERTION /, 'Assertion ').replace(/^STEP /, 'Step ').replace(/^CITATION /, '');
   const expression = document.createElement('pre');
   expression.className = 'theorem-claim';
   expression.textContent = claim.replace(/^CLAIM /, '');
@@ -75,7 +76,7 @@ async function loadTheorems() {
         method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source})
       });
       const proof = await proofResponse.json();
-      if (!proof.output || !/^\s*(?:THEOREM|ASSERTION|STEP)\b/m.test(proof.output))
+      if (!proof.output || !/^\s*(?:THEOREM|ASSERTION|STEP|CITATION)\b/m.test(proof.output))
         throw new Error(`Could not check ${item.slug}: ${proof.output || 'empty response'}`);
       return {item, blocks: proof.output.trim().split(/\n\s*\n/).filter(Boolean)};
     }));
@@ -84,7 +85,8 @@ async function loadTheorems() {
     gallery.replaceChildren(...cards);
     const verified = cards.filter(card => card.querySelector('.theorem-badge.verified')?.textContent === 'VERIFIED').length;
     const proved = cards.filter(card => card.querySelector('.theorem-badge.verified')?.textContent === 'PROVED').length;
-    count.textContent = `${verified} VERIFIED · ${proved} PROVED`;
+    const external = cards.filter(card => card.querySelector('.theorem-badge.external')).length;
+    count.textContent = `${verified} VERIFIED · ${proved} PROVED · ${external} MIZAR SOURCES`;
   } catch (error) {
     count.textContent = 'CHECK UNAVAILABLE';
     gallery.textContent = error.message;
@@ -94,3 +96,60 @@ async function loadTheorems() {
 
 loadTheorems();
 checkConnection();
+
+const libraryCount = document.getElementById('libraryCount');
+const libraryResults = document.getElementById('libraryResults');
+const libraryForm = document.getElementById('librarySearch');
+
+function libraryCard(item) {
+  const card = document.createElement('article');
+  card.className = 'theorem-card';
+  const top = document.createElement('div');
+  top.className = 'theorem-card-top';
+  const origin = document.createElement('span');
+  origin.textContent = `${item.id} · ${item.article.toLowerCase()}.miz:${item.line}`;
+  const badge = document.createElement('span');
+  badge.className = 'theorem-badge external';
+  badge.textContent = 'MIZAR SOURCE';
+  top.append(origin, badge);
+  const title = document.createElement('h2');
+  title.textContent = item.title;
+  const claim = document.createElement('pre');
+  claim.className = 'theorem-claim';
+  claim.textContent = item.statement;
+  const actions = document.createElement('div');
+  actions.className = 'library-actions';
+  const view = document.createElement('a');
+  view.href = `https://mizar.uwb.edu.pl/version/8.1.15_5.106.1517/html/${item.article.toLowerCase()}.html#T${item.id.split(':')[1]}`;
+  view.target = '_blank';
+  view.rel = 'noopener noreferrer';
+  view.textContent = 'VIEW SOURCE ↗';
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.textContent = 'COPY #CITE';
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(`#cite MIZAR:${item.id}`); copy.textContent = 'COPIED'; }
+    catch { copy.textContent = `#cite MIZAR:${item.id}`; }
+  });
+  actions.append(view, copy);
+  card.append(top, title, claim, actions);
+  return card;
+}
+
+libraryForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const query = document.getElementById('libraryQuery').value.trim();
+  if (!query) return;
+  libraryResults.textContent = 'SEARCHING…';
+  try {
+    const response = await fetch('/api/library/search', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({query})});
+    if (!response.ok) throw new Error('Library search failed');
+    const items = await response.json();
+    libraryResults.replaceChildren(...items.map(libraryCard));
+    if (!items.length) libraryResults.textContent = 'NO MATCHES';
+  } catch (error) { libraryResults.textContent = error.message; }
+});
+
+fetch('/api/library/stats').then(response => response.json()).then(stats => {
+  libraryCount.textContent = `${Number(stats.article_count).toLocaleString()} ARTICLES · ${Number(stats.theorem_count).toLocaleString()} THEOREMS`;
+}).catch(() => { libraryCount.textContent = 'LIBRARY UNAVAILABLE'; });

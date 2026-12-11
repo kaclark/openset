@@ -1,14 +1,17 @@
 FROM debian:bookworm-slim AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential pkg-config libfreetype6-dev libpng-dev libsqlite3-0 \
+    build-essential pkg-config libfreetype6-dev libpng-dev libsqlite3-0 python3 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY Makefile ./
 COPY src/ ./src/
 COPY vendor/ ./vendor/
+COPY tools/build_mml_index.py ./tools/
+COPY third_party/mizar/ ./third_party/mizar/
 RUN make all
+RUN make mml-index
 
 FROM debian:bookworm-slim
 
@@ -20,6 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY --from=build /app/settyp /app/settyp-web ./
+COPY --from=build /app/third_party/mizar/ ./third_party/mizar/
 COPY web/ ./web/
 COPY examples/*.typ ./examples/
 COPY examples/catalog.json ./examples/

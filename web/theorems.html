@@ -26,6 +26,12 @@
     <main class="theorems-page" aria-label="Theorem repository">
       <div class="theorems-status"><span>PROOFS &amp; FINITE CHECKS</span><span id="theoremCount" aria-live="polite">CHECKING CLAIMS…</span></div>
       <div id="theorems" class="theorem-gallery" aria-live="polite"></div>
+      <section class="library-section" aria-label="Mizar Mathematical Library">
+        <div class="theorems-status"><span>MIZAR MATHEMATICAL LIBRARY</span><span id="libraryCount">LOADING…</span></div>
+        <p class="library-note">Search the pinned Mizar source. Citations reference externally verified work; OpenSet does not recheck these proofs.</p>
+        <form id="librarySearch" class="library-search"><input id="libraryQuery" type="search" maxlength="120" placeholder="ARTICLE:NUMBER or theorem text" aria-label="Search Mizar theorems" required><button type="submit">SEARCH ↗</button></form>
+        <div id="libraryResults" class="theorem-gallery" aria-live="polite"></div>
+      </section>
     </main>
     <footer><span>openset</span></footer>
   </div>

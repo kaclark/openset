@@ -2,5 +2,6 @@
 settyp
 settyp-web
 *.png
+third_party/mizar/mml.sqlite
 tests
 README.md

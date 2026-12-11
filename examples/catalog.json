@@ -2,6 +2,7 @@
   {"slug":"sets","title":"Set builder","description":"Squares, filters, and Cartesian products","category":"SETS"},
   {"slug":"proofs","title":"Finite proofs","description":"Named claims, witnesses, and checked cases","category":"LOGIC"},
   {"slug":"deduction","title":"Deductive proofs","description":"Symbolic steps, inference rules, and cited premises","category":"PROOFS"},
+  {"slug":"mizar","title":"Mizar citations","description":"Reference the pinned Mizar Mathematical Library","category":"LIBRARY"},
   {"slug":"lists","title":"Lists & maps","description":"Ordered values and dictionary comprehensions","category":"COLLECTIONS"},
   {"slug":"algebra","title":"Set algebra","description":"Union, intersection, difference, and identity","category":"SETS"},
   {"slug":"logic","title":"Quantifiers","description":"Existence and universal predicates","category":"LOGIC"},
