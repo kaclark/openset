@@ -16,6 +16,43 @@ let runVersion = 0;
 let previewUrl = null;
 let typstUrl = null;
 let activeProgram = '';
+let wasmWorker;
+let wasmReady = false;
+let wasmProbe = Promise.resolve(false);
+let nextRequest = 0;
+const pending = new Map();
+
+function engineCall(mode, program) {
+  return new Promise((resolve, reject) => {
+    if (!wasmWorker) { reject(new Error('WebAssembly worker unavailable')); return; }
+    const id = ++nextRequest;
+    pending.set(id, {resolve, reject});
+    wasmWorker.postMessage({id, mode, source: program});
+  });
+}
+
+function startWasm() {
+  if (!window.Worker || !window.WebAssembly) { connect(); return; }
+  try { wasmWorker = new Worker('/engine-worker.js'); }
+  catch { connect(); return; }
+  wasmWorker.addEventListener('message', event => {
+    const task = pending.get(event.data.id);
+    if (!task) return;
+    pending.delete(event.data.id);
+    task.resolve(event.data);
+  });
+  wasmWorker.addEventListener('error', event => {
+    for (const task of pending.values()) task.reject(new Error(event.message || 'WebAssembly worker failed'));
+    pending.clear();
+    wasmWorker?.terminate(); wasmWorker = null; wasmReady = false;
+  });
+  wasmProbe = engineCall('probe', '').then(result => {
+    if (!result.ok) throw new Error(result.output || 'WebAssembly startup failed');
+    wasmReady = true;
+    connection('Local WASM', true);
+    return true;
+  }).catch(() => { connect(); return false; });
+}
 
 layoutToggle.addEventListener('click', () => {
   const expanded = workspace.classList.toggle('expanded');
@@ -34,6 +71,9 @@ function updateLines() {
   $('sourceMeta').textContent = `${count} lines · ${source.value.length} characters`;
 }
 source.addEventListener('input', updateLines);
+source.addEventListener('input', () => {
+  try { localStorage.setItem('openset-draft', source.value); } catch {}
+});
 source.addEventListener('scroll', () => {
   $('lines').scrollTop = source.scrollTop;
   highlight.scrollTop = source.scrollTop;
@@ -122,8 +162,9 @@ function showProof(text) {
     if (index) proofOutput.append(document.createTextNode('\n'));
     const span = document.createElement('span');
     span.textContent = line;
-    if (/^(THEOREM|ASSERTION|STEP)\b/.test(line)) span.className = 'proof-heading';
+    if (/^(THEOREM|ASSERTION|STEP|CITATION)\b/.test(line)) span.className = 'proof-heading';
     else if (/^VERDICT (VERIFIED|PROVED)$|^\s*witness:/.test(line)) span.className = 'proof-verified';
+    else if (/^VERDICT EXTERNAL$/.test(line)) span.className = 'proof-external';
     else if (/^VERDICT FAILED$|^\s*counterexample:/.test(line)) span.className = 'proof-failed';
     else if (/^CLAIM\b/.test(line)) span.className = 'proof-claim';
     proofOutput.append(span);
@@ -132,10 +173,14 @@ function showProof(text) {
 
 async function renderProof(program, version) {
   try {
-    const response = await fetch('/api/prove', {
-      method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source: program})
-    });
-    const proof = await response.json();
+    let proof;
+    if (wasmReady) proof = await engineCall('prove', program);
+    else {
+      const response = await fetch('/api/prove', {
+        method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source: program})
+      });
+      proof = await response.json();
+    }
     if (version !== runVersion) return;
     showProof(proof.output?.trim() || 'No proof details returned.');
     proofOutput.classList.toggle('error', !proof.ok);
@@ -152,14 +197,21 @@ async function renderProof(program, version) {
 
 async function renderImage(program, version) {
   try {
-    const response = await fetch('/api/render', {
-      method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source: program})
-    });
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.output || 'Rendering failed');
+    let blob;
+    if (wasmReady) {
+      const result = await engineCall('png', program);
+      if (!result.ok) throw new Error(result.output || 'Rendering failed');
+      blob = new Blob([result.image], {type: 'image/png'});
+    } else {
+      const response = await fetch('/api/render', {
+        method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source: program})
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.output || 'Rendering failed');
+      }
+      blob = await response.blob();
     }
-    const blob = await response.blob();
     if (version !== runVersion) return;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = URL.createObjectURL(blob);
@@ -180,11 +232,18 @@ async function renderImage(program, version) {
 async function renderTypst(program, version) {
   if (!/(^|\n)#step |(^|\n)#theorem [^\n]*\$[^\n]*\$ by /m.test(program)) return;
   try {
-    const response = await fetch('/api/export-typst', {
-      method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source: program})
-    });
-    if (!response.ok) return;
-    const blob = await response.blob();
+    let blob;
+    if (wasmReady) {
+      const result = await engineCall('typst', program);
+      if (!result.ok) return;
+      blob = new Blob([result.output], {type: 'text/plain'});
+    } else {
+      const response = await fetch('/api/export-typst', {
+        method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source: program})
+      });
+      if (!response.ok) return;
+      blob = await response.blob();
+    }
     if (version !== runVersion) return;
     if (typstUrl) URL.revokeObjectURL(typstUrl);
     typstUrl = URL.createObjectURL(blob);
@@ -213,7 +272,7 @@ async function runHttp(program) {
       method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source: program})
     });
     finishRun(await response.json());
-  } catch (error) { finishRun({ok: false, output: error.message}); }
+  } catch (error) { finishRun({ok: false, output: navigator.onLine ? error.message : 'Engine unavailable while offline'}); }
 }
 
 async function run() {
@@ -234,6 +293,10 @@ async function run() {
   previewEmpty.textContent = 'Rendering after evaluation…';
   download.classList.add('disabled');
   exportTypst.classList.add('disabled');
+  if (await wasmProbe) {
+    try { finishRun(await engineCall('eval', program)); return; }
+    catch { wasmReady = false; connect(); }
+  }
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({source: program}));
   } else {
@@ -246,6 +309,13 @@ $('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(current.textContent); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy', 1200); }
   catch { $('copy').textContent = 'Unavailable'; }
 });
-connect();
+startWasm();
 const requestedExample = new URLSearchParams(location.search).get('example');
-loadExample(requestedExample && /^[a-z]+$/.test(requestedExample) ? requestedExample : 'sets');
+let savedDraft;
+try { savedDraft = localStorage.getItem('openset-draft'); } catch {}
+if (requestedExample && /^[a-z]+$/.test(requestedExample)) loadExample(requestedExample);
+else if (savedDraft) {
+  source.value = savedDraft;
+  $('fileName').textContent = 'draft.typ';
+  updateLines();
+} else loadExample('sets');

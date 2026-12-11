@@ -17,6 +17,15 @@ third_party/mizar/mml.sqlite: tools/build_mml_index.py third_party/mizar/manifes
 
 mml-index: third_party/mizar/mml.sqlite
 
+wasm: web/settyp-wasm.js
+
+web/settyp-wasm.js: src/settyp.c src/render.c src/render.h src/sqlite_abi.h web/DejaVuSerif.ttf
+	emcc -O2 -std=c11 -D_GNU_SOURCE -sUSE_SQLITE3=1 -sUSE_FREETYPE=1 -sUSE_LIBPNG=1 \
+	  -sMODULARIZE=1 -sEXPORT_NAME=createOpenSet -sENVIRONMENT=web,worker \
+	  -sEXPORTED_RUNTIME_METHODS=FS,callMain -sINVOKE_RUN=0 -sALLOW_MEMORY_GROWTH=1 \
+	  --embed-file web/DejaVuSerif.ttf@/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf \
+	  -o web/settyp-wasm.js src/settyp.c src/render.c
+
 serve: settyp-web
 	./settyp-web
 
@@ -29,4 +38,4 @@ test-web: settyp-web mml-index
 clean:
 	rm -f settyp settyp-web
 
-.PHONY: all test test-web clean serve mml-index
+.PHONY: all test test-web clean serve mml-index wasm

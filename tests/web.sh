@@ -30,6 +30,13 @@ fi
 curl -fsS "http://127.0.0.1:$port/examples.html" | grep -q 'example-gallery'
 curl -fsS "http://127.0.0.1:$port/examples.html" | grep -q 'Examples · openset'
 curl -fsS "http://127.0.0.1:$port/theorems.html" | grep -q 'Theorems · openset'
+curl -fsS "http://127.0.0.1:$port/manifest.json" >"$json"
+grep -q '"display": "standalone"' "$json"
+curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v9'
+curl -fsS "http://127.0.0.1:$port/settyp-wasm.wasm" >"$png"
+test "$(od -An -tx1 -N4 "$png" | tr -d ' \n')" = '0061736d'
+curl -fsS "http://127.0.0.1:$port/icon-192.png" >"$png"
+test "$(od -An -tx1 -N8 "$png" | tr -d ' \n')" = '89504e470d0a1a0a'
 curl -fsS "http://127.0.0.1:$port/theorems.js" | grep -q '/api/prove'
 curl -fsS "http://127.0.0.1:$port/highlight.js" | grep -q 'highlightTypst'
 curl -fsS "http://127.0.0.1:$port/api/examples" >"$json"

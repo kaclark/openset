@@ -482,6 +482,20 @@ static void cite_mizar(char *input){
   if(!isdigit((unsigned char)*p))die("invalid Mizar theorem number");
   while(isdigit((unsigned char)*p))p++;
   if(*p)die("unexpected text after Mizar citation");
+  const char *statement=NULL;long long line=0;
+#ifdef __EMSCRIPTEN__
+  FILE *citations=fopen("/mizar-citations.tsv","r");
+  if(!citations)die("Mizar citation data unavailable: %s",id);
+  char *record=NULL;size_t capacity=0;
+  while(getline(&record,&capacity,citations)>=0){
+    char *first=strchr(record,'\t');if(!first)continue;*first++=0;
+    char *second=strchr(first,'\t');if(!second)continue;*second++=0;
+    if(strcmp(record,id))continue;
+    statement=strdup(first);line=strtoll(second,NULL,10);break;
+  }
+  free(record);fclose(citations);
+  if(!statement)die("Mizar theorem not found: %s",id);
+#else
   const char *path=getenv("OPENSET_MML_DB");if(!path)path="third_party/mizar/mml.sqlite";
   sqlite3 *db=NULL;
   if(sqlite3_open_v2(path,&db,SQ_OPEN_READONLY,NULL)!=SQ_OK)
@@ -491,8 +505,9 @@ static void cite_mizar(char *input){
     die("Mizar index query failed: %s",sqlite3_errmsg(db));
   sqlite3_bind_text(stmt,1,id,-1,NULL);
   if(sqlite3_step(stmt)!=SQ_ROW)die("Mizar theorem not found: %s",id);
-  const char *statement=(const char*)sqlite3_column_text(stmt,0);
-  long long line=(long long)sqlite3_column_int64(stmt,1);
+  statement=(const char*)sqlite3_column_text(stmt,0);
+  line=(long long)sqlite3_column_int64(stmt,1);
+#endif
   citation_count++;
   if(prove_mode){
     char *article=slice(id,(size_t)(strchr(id,':')-id));
@@ -511,7 +526,11 @@ static void cite_mizar(char *input){
   if(typst_output){
     fprintf(typst_output,"*Mizar citation:* `MIZAR:%s` (source line %lld).\n\n",id,line);
   }
+#ifdef __EMSCRIPTEN__
+  free((char*)statement);
+#else
   sqlite3_finalize(stmt);sqlite3_close(db);
+#endif
 }
 static void run_line(char *line,Binding **env){char *s=trim(line);if(!*s||!strncmp(s,"//",2))return;
   if(!strncmp(s,"#cite ",6)){cite_mizar(s+6);return;}

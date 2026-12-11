@@ -1,6 +1,45 @@
 const gallery = document.getElementById('theorems');
 const count = document.getElementById('theoremCount');
 const connection = document.getElementById('connection');
+let proofWorker;
+let proofRequest = 0;
+const proofPending = new Map();
+let localProofReady = Promise.resolve(false);
+
+function workerProof(mode, source) {
+  return new Promise((resolve, reject) => {
+    if (!proofWorker) { reject(new Error('WebAssembly worker unavailable')); return; }
+    const id = ++proofRequest;
+    proofPending.set(id, {resolve, reject});
+    proofWorker.postMessage({id, mode, source});
+  });
+}
+
+if (window.Worker && window.WebAssembly) {
+  try {
+    proofWorker = new Worker('/engine-worker.js');
+    proofWorker.addEventListener('message', event => {
+      const task = proofPending.get(event.data.id);
+      if (!task) return;
+      proofPending.delete(event.data.id);
+      task.resolve(event.data);
+    });
+    proofWorker.addEventListener('error', event => {
+      for (const task of proofPending.values()) task.reject(new Error(event.message || 'WebAssembly worker failed'));
+      proofPending.clear();
+      proofWorker?.terminate(); proofWorker = null;
+    });
+    localProofReady = workerProof('probe', '').then(result => result.ok).catch(() => false);
+  } catch { proofWorker = null; }
+}
+
+async function proveSource(source) {
+  if (await localProofReady && proofWorker) return workerProof('prove', source);
+  const response = await fetch('/api/prove', {
+    method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source})
+  });
+  return response.json();
+}
 
 async function checkConnection() {
   try {
@@ -72,10 +111,7 @@ async function loadTheorems() {
       const sourceResponse = await fetch(`/api/examples/${item.slug}`);
       if (!sourceResponse.ok) throw new Error(`Could not load ${item.slug}`);
       const source = await sourceResponse.text();
-      const proofResponse = await fetch('/api/prove', {
-        method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source})
-      });
-      const proof = await proofResponse.json();
+      const proof = await proveSource(source);
       if (!proof.output || !/^\s*(?:THEOREM|ASSERTION|STEP|CITATION)\b/m.test(proof.output))
         throw new Error(`Could not check ${item.slug}: ${proof.output || 'empty response'}`);
       return {item, blocks: proof.output.trim().split(/\n\s*\n/).filter(Boolean)};
@@ -95,7 +131,12 @@ async function loadTheorems() {
 }
 
 loadTheorems();
-checkConnection();
+localProofReady.then(ready => {
+  if (ready) {
+    connection.classList.add('live');
+    connection.querySelector('span').textContent = 'Local WASM';
+  } else checkConnection();
+});
 
 const libraryCount = document.getElementById('libraryCount');
 const libraryResults = document.getElementById('libraryResults');

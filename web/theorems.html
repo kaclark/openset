@@ -6,7 +6,10 @@
   <meta name="theme-color" content="#f5f2ec">
   <title>Theorems · openset</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <script src="/theme.js"></script>
+  <script src="/pwa.js" defer></script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -21,6 +24,7 @@
     <div class="settings-heading"><h2 id="settingsTitle">SETTINGS</h2><button id="settingsClose" type="button" aria-label="Close settings">×</button></div>
     <div class="settings-row"><span>CONNECTION</span><span id="connection" class="connection" aria-live="polite"><i></i><span>CONNECTING</span></span></div>
     <div class="settings-row"><span>APPEARANCE</span><button id="themeToggle" class="theme-choice" type="button" aria-label="Switch to dark mode" aria-pressed="false">DARK MODE</button></div>
+    <div class="settings-row" id="installRow" hidden><span>APP</span><button id="installApp" class="theme-choice" type="button">INSTALL OPENSET</button></div>
   </dialog>
   <div class="shell">
     <main class="theorems-page" aria-label="Theorem repository">

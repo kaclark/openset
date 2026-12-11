@@ -13,6 +13,13 @@ COPY third_party/mizar/ ./third_party/mizar/
 RUN make all
 RUN make mml-index
 
+FROM emscripten/emsdk:3.1.74 AS wasm
+WORKDIR /app
+COPY Makefile ./
+COPY src/ ./src/
+COPY web/DejaVuSerif.ttf ./web/
+RUN make wasm
+
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -25,6 +32,7 @@ WORKDIR /app
 COPY --from=build /app/settyp /app/settyp-web ./
 COPY --from=build /app/third_party/mizar/ ./third_party/mizar/
 COPY web/ ./web/
+COPY --from=wasm /app/web/settyp-wasm.js /app/web/settyp-wasm.wasm ./web/
 COPY examples/*.typ ./examples/
 COPY examples/catalog.json ./examples/
 USER 10001:10001

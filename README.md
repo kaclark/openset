@@ -35,10 +35,25 @@ press it again to restore the two-column layout.
 The editor highlights the executable Typst subset, runs `.typ` source, shows
 text results, checks finite claims in the Proof tab, and displays a downloadable PNG
 rendered by the C engine. No hosted Site or external service is involved.
-Browse the eight-program repository at `/examples.html`; each example opens in
+Browse the nine-program repository at `/examples.html`; each example opens in
 the editor.
 The `/theorems.html` page checks the claims in those examples and shows their
 finite-domain evidence or deductive rules, verdicts, and links back to the source.
+
+The web app is installable as a Progressive Web App. Its service worker keeps
+the editor, examples, and engine assets available offline. The editor stores
+your current draft locally. The browser runs the same C evaluator and PNG
+renderer compiled to WebAssembly in a worker; it falls back to the HTTP and
+WebSocket server if WebAssembly cannot start. A Mizar citation can run offline
+after its theorem record has been fetched once. Library search and uncached
+Mizar records still require the server.
+
+The committed `web/settyp-wasm.js` and `.wasm` files are generated with
+Emscripten 3.1.74. Rebuild them with `make wasm` when `emcc` is installed, or:
+
+```sh
+docker run --rm -v "$PWD":/src -w /src emscripten/emsdk:3.1.74 make wasm
+```
 
 To run the same app in Docker instead:
 
@@ -49,7 +64,8 @@ docker compose logs -f settyp
 
 Compose publishes `127.0.0.1:7980`, so open `http://127.0.0.1:7980`.
 Stop it with `docker compose down`. The image builds both C executables and
-includes the font and runtime libraries needed for PNG output.
+the browser WebAssembly engine, including the font and runtime libraries needed
+for PNG output.
 
 The server exposes:
 

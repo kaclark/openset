@@ -2,6 +2,10 @@
 settyp
 settyp-web
 *.png
+!web/icon-192.png
+!web/icon-512.png
 third_party/mizar/mml.sqlite
+web/settyp-wasm.js
+web/settyp-wasm.wasm
 tests
 README.md
