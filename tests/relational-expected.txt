@@ -1,0 +1,6 @@
+{["Kirk"], ["Picard"]}
+{["Kirk"], ["Picard"]}
+1
+1
+{["Spock"]}
+{["Spock"]}

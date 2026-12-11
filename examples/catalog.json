@@ -1,0 +1,10 @@
+[
+  {"slug":"sets","title":"Set builder","description":"Squares, filters, and Cartesian products","category":"SETS"},
+  {"slug":"proofs","title":"Finite proofs","description":"Named claims, witnesses, and checked cases","category":"LOGIC"},
+  {"slug":"deduction","title":"Deductive proofs","description":"Symbolic steps, inference rules, and cited premises","category":"PROOFS"},
+  {"slug":"lists","title":"Lists & maps","description":"Ordered values and dictionary comprehensions","category":"COLLECTIONS"},
+  {"slug":"algebra","title":"Set algebra","description":"Union, intersection, difference, and identity","category":"SETS"},
+  {"slug":"logic","title":"Quantifiers","description":"Existence and universal predicates","category":"LOGIC"},
+  {"slug":"joins","title":"Join tables","description":"Match rows across finite relations","category":"RELATIONS"},
+  {"slug":"relational","title":"Codd's theorem","description":"Calculus and algebra for the same query","category":"RELATIONS"}
+]

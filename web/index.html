@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f2ec">
+  <title>openset</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="openset home">openset</a>
+      <nav class="nav" aria-label="Main navigation"><a class="current" aria-current="page" href="/">EDITOR</a><a href="/examples.html">EXAMPLES</a><a href="/theorems.html">THEOREMS</a></nav>
+      <button id="settingsToggle" class="settings-toggle" type="button" aria-label="Open settings" aria-controls="settingsDialog" aria-haspopup="dialog" aria-expanded="false" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 2.1 1.7.7 1.9-1.1 2.8 2.8-1.1 1.9.7 1.7 2.1.6v4l-2.1.6-.7 1.7 1.1 1.9-2.8 2.8-1.9-1.1-1.7.7-.6 2.1h-4l-.6-2.1-1.7-.7-1.9 1.1-2.8-2.8 1.1-1.9-.7-1.7L2 14v-4l2.1-.6.7-1.7-1.1-1.9 2.8-2.8 1.9 1.1 1.7-.7L10 2Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+    </div>
+  </header>
+  <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+    <div class="settings-heading"><h2 id="settingsTitle">SETTINGS</h2><button id="settingsClose" type="button" aria-label="Close settings">×</button></div>
+    <div class="settings-row"><span>CONNECTION</span><span id="connection" class="connection" aria-live="polite"><i></i><span>CONNECTING</span></span></div>
+    <div class="settings-row"><span>APPEARANCE</span><button id="themeToggle" class="theme-choice" type="button" aria-label="Switch to dark mode" aria-pressed="false">DARK MODE</button></div>
+  </dialog>
+  <div class="shell">
+    <main>
+      <div id="workspace" class="workspace-grid">
+      <section id="workbench" class="workbench" aria-label="Editor">
+        <div class="editor-frame">
+          <div class="frame-bar"><span><span class="bar-square"></span><span id="fileName">sets.typ</span></span><span class="frame-controls"><span class="muted">CTRL / CMD + ENTER TO RUN</span><button id="layoutToggle" class="layout-toggle" type="button" aria-controls="workspace" aria-pressed="false" aria-label="Expand editor" title="Expand editor">→</button></span></div>
+          <div class="editor-wrap"><div id="lines" class="line-numbers" aria-hidden="true">1</div><div class="code-layer"><pre id="highlight" aria-hidden="true"></pre><textarea id="source" spellcheck="false" aria-label="openset source code" placeholder="Loading example…"></textarea></div></div>
+          <div class="editor-footer"><span id="sourceMeta">READY</span><button id="run" class="run-button" type="button"><span aria-hidden="true">▶</span> RUN</button></div>
+        </div>
+      </section>
+      <section class="results" aria-label="Program output">
+        <div class="result-frame">
+          <div class="result-bar"><div class="tabs" role="tablist" aria-label="Output view"><button id="textTab" class="tab active" role="tab" aria-selected="true" type="button">RESULT</button><button id="proofTab" class="tab" role="tab" aria-selected="false" type="button">PROOF</button><button id="imageTab" class="tab" role="tab" aria-selected="false" type="button">PNG</button></div><div class="result-actions"><span id="elapsed">—</span><button id="copy" type="button">COPY</button><a id="exportTypst" class="download disabled" download="openset-proof.typ">SAVE TYPST</a><a id="download" class="download disabled" download="openset.png">SAVE PNG</a></div></div>
+          <div id="textPanel" class="result-body" role="tabpanel"><pre id="output">Press RUN to execute the source.</pre></div>
+          <div id="proofPanel" class="result-body" role="tabpanel" hidden><pre id="proofOutput" class="proof-output">Run the program to check claims.</pre></div>
+          <div id="imagePanel" class="image-panel" role="tabpanel" hidden><div id="previewEmpty" class="preview-empty">Run the program to render a PNG.</div><img id="preview" alt="openset rendered equations and results" hidden></div>
+          <div id="resultFooter" class="result-footer" hidden><span id="runStatus" class="run-status" aria-live="polite"></span></div>
+        </div>
+      </section>
+      </div>
+    </main>
+    <footer><span>openset</span></footer>
+  </div>
+  <script src="/highlight.js" defer></script>
+  <script src="/app.js" defer></script>
+</body>
+</html>
