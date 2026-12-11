@@ -30,15 +30,30 @@ fi
 curl -fsS "http://127.0.0.1:$port/examples.html" | grep -q 'example-gallery'
 curl -fsS "http://127.0.0.1:$port/examples.html" | grep -q 'Examples · openset'
 curl -fsS "http://127.0.0.1:$port/theorems.html" | grep -q 'Theorems · openset'
+curl -fsS "http://127.0.0.1:$port/theorems.html" | grep -q '>MIZAR</a>'
 curl -fsS "http://127.0.0.1:$port/manifest.json" >"$json"
 grep -q '"display": "standalone"' "$json"
-curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v10'
+curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v11'
+curl -fsS "http://127.0.0.1:$port/mizar-highlight.js" | grep -q 'highlightMizar'
 curl -fsS "http://127.0.0.1:$port/settyp-wasm.wasm" >"$png"
 test "$(od -An -tx1 -N4 "$png" | tr -d ' \n')" = '0061736d'
 curl -fsS "http://127.0.0.1:$port/icon-192.png" >"$png"
 test "$(od -An -tx1 -N8 "$png" | tr -d ' \n')" = '89504e470d0a1a0a'
 curl -fsS "http://127.0.0.1:$port/theorems.js" | grep -q '/api/prove'
 curl -fsS "http://127.0.0.1:$port/highlight.js" | grep -q 'highlightTypst'
+node - <<'JS'
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const context = {window: {}};
+vm.runInNewContext(fs.readFileSync('web/mizar-highlight.js', 'utf8'), context);
+const html = context.window.highlightMizar('theorem XBOOLE_1:1;\n:: proof\n"<img>"', 1);
+assert.match(html, /mizar-keyword/);
+assert.match(html, /mizar-reference/);
+assert.match(html, /mizar-comment/);
+assert.match(html, /mizar-line current/);
+assert.doesNotMatch(html, /<img>/);
+JS
 curl -fsS "http://127.0.0.1:$port/api/examples" >"$json"
 SETTYP_CATALOG="$json" python3 - <<'PY'
 import json, os

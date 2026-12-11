@@ -16,7 +16,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/" aria-label="openset home">openset</a>
-      <nav class="nav" aria-label="Main navigation"><a href="/">EDITOR</a><a href="/examples.html">EXAMPLES</a><a class="current" aria-current="page" href="/theorems.html">THEOREMS</a></nav>
+      <nav class="nav" aria-label="Main navigation"><a href="/">EDITOR</a><a href="/examples.html">EXAMPLES</a><a class="current" aria-current="page" href="/theorems.html">MIZAR</a></nav>
       <button id="settingsToggle" class="settings-toggle" type="button" aria-label="Open settings" aria-controls="settingsDialog" aria-haspopup="dialog" aria-expanded="false" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 2.1 1.7.7 1.9-1.1 2.8 2.8-1.1 1.9.7 1.7 2.1.6v4l-2.1.6-.7 1.7 1.1 1.9-2.8 2.8-1.9-1.1-1.7.7-.6 2.1h-4l-.6-2.1-1.7-.7-1.9 1.1-2.8-2.8 1.1-1.9-.7-1.7L2 14v-4l2.1-.6.7-1.7-1.1-1.9 2.8-2.8 1.9 1.1 1.7-.7L10 2Z"/><circle cx="12" cy="12" r="3"/></svg></button>
     </div>
   </header>
@@ -36,7 +36,7 @@
         <div class="theorems-status"><span>MIZAR MATHEMATICAL LIBRARY</span><span id="libraryCount">LOADING…</span></div>
         <p class="library-note">Browse original proof articles and theorem statements from the pinned Mizar source. OpenSet cites these proofs but does not recheck them.</p>
         <form id="librarySearch" class="library-search"><input id="libraryQuery" type="search" maxlength="120" placeholder="ARTICLE:NUMBER or theorem text" aria-label="Search Mizar theorems" required><button type="submit">SEARCH ↗</button></form>
-        <div id="libraryResults" class="theorem-gallery" aria-live="polite"></div>
+        <div id="libraryResults" class="mizar-result-list" aria-live="polite"></div>
         <div class="library-browser">
           <div class="library-browser-heading"><button id="articleBack" type="button" hidden>← ALL ARTICLES</button><span id="browseTitle">ARTICLES</span></div>
           <div id="articleListing" class="library-list" aria-live="polite"></div>
@@ -50,6 +50,7 @@
     </main>
     <footer><span>openset</span></footer>
   </div>
+  <script src="/mizar-highlight.js" defer></script>
   <script src="/theorems.js" defer></script>
 </body>
 </html>

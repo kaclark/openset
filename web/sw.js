@@ -1,8 +1,8 @@
-const CACHE = 'openset-shell-v10';
+const CACHE = 'openset-shell-v11';
 const SHELL = [
   '/', '/index.html', '/examples.html', '/theorems.html',
   '/style.css', '/theme.js', '/pwa.js', '/app.js', '/examples.js',
-  '/theorems.js', '/highlight.js', '/engine-worker.js', '/settyp-wasm.js', '/settyp-wasm.wasm', '/favicon.svg', '/favicon-dark.svg',
+  '/theorems.js', '/highlight.js', '/mizar-highlight.js', '/engine-worker.js', '/settyp-wasm.js', '/settyp-wasm.wasm', '/favicon.svg', '/favicon-dark.svg',
   '/manifest.json', '/icon-192.png', '/icon-512.png',
   '/api/examples', '/api/examples/sets', '/api/examples/proofs',
   '/api/examples/deduction', '/api/examples/mizar', '/api/examples/lists',

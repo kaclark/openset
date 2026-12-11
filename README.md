@@ -216,7 +216,8 @@ for provenance and license terms.
 
 Use the Theorems page to browse all 1,525 articles, page through every indexed
 theorem in an article, and read or download each original `.miz` proof source.
-Its source viewer jumps to the theorem's line. Search statements or canonical
+Its source viewer jumps to the theorem's line with line numbers and Mizar syntax
+highlighting. Search statements or canonical
 `ARTICLE:number` identifiers, then copy a citation into an OpenSet program:
 
 ```typst

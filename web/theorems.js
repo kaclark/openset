@@ -154,53 +154,55 @@ async function showSource(article, line = 1, reference = article) {
   try {
     const response = await fetch(download.href);
     if (!response.ok) throw new Error('Proof source unavailable');
-    sourceText.textContent = await response.text();
-    requestAnimationFrame(() => { sourceText.scrollTop = Math.max(0, line - 3) * 19; });
+    sourceText.innerHTML = window.highlightMizar(await response.text(), line);
+    requestAnimationFrame(() => {
+      const current = sourceText.querySelector('.mizar-line.current');
+      if (current) sourceText.scrollTop = Math.max(0, current.offsetTop - sourceText.offsetTop - sourceText.clientHeight / 3);
+    });
   } catch (error) { sourceText.textContent = error.message; }
 }
 
 document.getElementById('sourceClose').addEventListener('click', () => sourceDialog.close());
 
-function libraryCard(item) {
+function libraryCard(item, fromSearch = false) {
   const card = document.createElement('article');
-  card.className = 'theorem-card';
+  card.className = 'mizar-result';
   const top = document.createElement('div');
-  top.className = 'theorem-card-top';
+  top.className = 'mizar-result-top';
+  const title = document.createElement('strong');
+  title.textContent = item.id;
   const origin = document.createElement('span');
   origin.textContent = `${item.article.toLowerCase()}.miz:${item.line}`;
-  const badge = document.createElement('span');
-  badge.className = 'theorem-badge external';
-  badge.textContent = 'MIZAR SOURCE';
-  top.append(origin, badge);
-  const title = document.createElement('h2');
-  title.textContent = item.id;
+  top.append(title, origin);
   const claim = document.createElement('pre');
-  claim.className = 'theorem-claim';
-  claim.textContent = item.statement;
+  claim.className = 'mizar-result-claim';
+  claim.innerHTML = window.highlightMizarLine(item.statement);
   const actions = document.createElement('div');
-  actions.className = 'library-actions';
+  actions.className = 'mizar-result-actions';
   const local = document.createElement('button');
   local.type = 'button';
-  local.textContent = 'READ PROOF SOURCE';
+  local.textContent = 'READ PROOF';
   local.addEventListener('click', () => showSource(item.article, item.line, item.id));
   const view = document.createElement('a');
   view.href = `https://mizar.uwb.edu.pl/version/8.1.15_5.106.1517/html/${item.article.toLowerCase()}.html#T${item.id.split(':')[1]}`;
   view.target = '_blank';
   view.rel = 'noopener noreferrer';
-  view.textContent = 'MIZAR HTML ↗';
+  view.textContent = 'ORIGINAL ↗';
   const article = document.createElement('button');
   article.type = 'button';
   article.textContent = 'ARTICLE';
   article.addEventListener('click', () => setBrowse(item.article, 0));
   const copy = document.createElement('button');
   copy.type = 'button';
-  copy.textContent = 'COPY #CITE';
+  copy.textContent = 'COPY CITATION';
   copy.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(`#cite MIZAR:${item.id}`); copy.textContent = 'COPIED'; }
     catch { copy.textContent = `#cite MIZAR:${item.id}`; }
   });
-  actions.append(local, view, article, copy);
-  card.append(top, title, claim, actions);
+  actions.append(local, view);
+  if (fromSearch) actions.append(article);
+  actions.append(copy);
+  card.append(top, claim, actions);
   return card;
 }
 
@@ -213,7 +215,7 @@ libraryForm.addEventListener('submit', async event => {
     const response = await fetch('/api/library/search', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({query})});
     if (!response.ok) throw new Error('Library search failed');
     const items = await response.json();
-    libraryResults.replaceChildren(...items.map(libraryCard));
+    libraryResults.replaceChildren(...items.map(item => libraryCard(item, true)));
     if (!items.length) libraryResults.textContent = 'NO MATCHES';
   } catch (error) { libraryResults.textContent = error.message; }
 });
@@ -267,7 +269,7 @@ async function loadBrowse() {
     const data = await response.json();
     if (version !== browseVersion) return;
     browseTitle.textContent = browseArticle ? `${browseArticle} · ${data.title}` : 'ARTICLES';
-    listing.classList.toggle('theorem-gallery', Boolean(browseArticle));
+    listing.classList.toggle('mizar-result-list', Boolean(browseArticle));
     listing.classList.toggle('library-list', !browseArticle);
     listing.replaceChildren(...data.items.map(item => browseArticle ? libraryCard(item) : articleEntry(item)));
     const start = data.total ? browsePage * data.page_size + 1 : 0;
