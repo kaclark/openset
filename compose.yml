@@ -4,6 +4,13 @@ services:
     image: settyp:local
     ports:
       - "127.0.0.1:7980:7980"
+    environment:
+      OPENSET_MODEL_URL: ${OPENSET_MODEL_URL:-}
+      OPENSET_MODEL_NAME: ${OPENSET_MODEL_NAME:-}
+      OPENSET_MODEL_API_KEY: ${OPENSET_MODEL_API_KEY:-}
+      OPENSET_MODEL_ACCESS_TOKEN: ${OPENSET_MODEL_ACCESS_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     init: true
     read_only: true
     tmpfs:

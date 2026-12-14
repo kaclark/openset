@@ -41,6 +41,24 @@ The `/theorems.html` page opens with the complete browsable Mizar article index.
 It also shows the claims in OpenSet examples with finite-domain evidence or
 deductive rules, verdicts, and links back to the source.
 
+The `/agents.html` lab runs multi-turn experiments in the same C evaluator,
+compiled to WebAssembly in the browser. Each turn is a `.typ` fragment. The
+demos make speech and a **public** reasoning note executable data with
+`#let say` and `#let reason`; later turns reuse earlier bindings and add
+comprehensions, queries, citations, and proof checks. Edit or add a turn, run
+the full transcript, then save the executable `.typ` program or a JSON trace.
+The page runs three demos automatically and works offline after PWA caching.
+It does not expose any model's private reasoning.
+
+An optional chat model can propose a new turn for review. Configure the server
+with `OPENSET_MODEL_URL` (a full OpenAI-compatible chat completion or Ollama
+`/api/chat` URL), `OPENSET_MODEL_NAME`, and `OPENSET_MODEL_ACCESS_TOKEN`.
+Set `OPENSET_MODEL_API_KEY` when the provider requires a bearer key. Docker
+Compose passes these variables through; `host.docker.internal` reaches a model
+running on the Docker host. Enter the access token on the Agents page and
+press **ASK MODEL**. The proposal is added to the editor and is only executed
+when **RUN ALL** is pressed. The provider key stays on the server.
+
 The web app is installable as a Progressive Web App. Its service worker keeps
 the editor, examples, and engine assets available offline. The editor stores
 your current draft locally. The browser runs the same C evaluator and PNG

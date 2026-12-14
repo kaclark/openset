@@ -11,7 +11,7 @@ PY
 log=/tmp/settyp-web-test-$$.log
 png=/tmp/settyp-web-test-$$.png
 json=/tmp/settyp-web-test-$$.json
-./settyp-web "127.0.0.1:$port" >"$log" 2>&1 &
+env -u OPENSET_MODEL_URL -u OPENSET_MODEL_NAME -u OPENSET_MODEL_ACCESS_TOKEN ./settyp-web "127.0.0.1:$port" >"$log" 2>&1 &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; rm -f "$log" "$png" "$json"' EXIT
 ready=0
@@ -31,9 +31,19 @@ curl -fsS "http://127.0.0.1:$port/examples.html" | grep -q 'example-gallery'
 curl -fsS "http://127.0.0.1:$port/examples.html" | grep -q 'Examples · openset'
 curl -fsS "http://127.0.0.1:$port/theorems.html" | grep -q 'Theorems · openset'
 curl -fsS "http://127.0.0.1:$port/theorems.html" | grep -q '>MIZAR</a>'
+curl -fsS "http://127.0.0.1:$port/agents.html" | grep -q 'Agents · openset'
+curl -fsS "http://127.0.0.1:$port/agents.js" | grep -q 'runAll'
+curl -fsS "http://127.0.0.1:$port/agent-demos.json" >"$json"
+SETTYP_AGENT_JSON="$json" python3 - <<'PY'
+import json, os
+with open(os.environ['SETTYP_AGENT_JSON']) as f: demos = json.load(f)
+assert len(demos) == 3 and all(len(demo['turns']) == 3 for demo in demos)
+PY
+curl -fsS "http://127.0.0.1:$port/api/agents/model/status" >"$json"
+grep -q '"enabled":false' "$json"
 curl -fsS "http://127.0.0.1:$port/manifest.json" >"$json"
 grep -q '"display": "standalone"' "$json"
-curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v11'
+curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v12'
 curl -fsS "http://127.0.0.1:$port/mizar-highlight.js" | grep -q 'highlightMizar'
 curl -fsS "http://127.0.0.1:$port/settyp-wasm.wasm" >"$png"
 test "$(od -An -tx1 -N4 "$png" | tr -d ' \n')" = '0061736d'

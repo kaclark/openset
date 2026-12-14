@@ -34,6 +34,8 @@ test: settyp mml-index
 
 test-web: settyp-web mml-index
 	sh ./tests/web.sh
+	python3 ./tests/agents.py
+	python3 ./tests/model.py
 
 clean:
 	rm -f settyp settyp-web

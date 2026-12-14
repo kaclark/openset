@@ -1,0 +1,32 @@
+[
+  {
+    "id": "squares",
+    "title": "The square workshop",
+    "task": "Compute squares over a finite domain and prove the reported counts.",
+    "turns": [
+      {"agent": "Planner", "file": "/agent-demos/squares-plan.typ"},
+      {"agent": "Builder", "file": "/agent-demos/squares-build.typ"},
+      {"agent": "Verifier", "file": "/agent-demos/squares-check.typ"}
+    ]
+  },
+  {
+    "id": "relations",
+    "title": "The relational query",
+    "task": "Find the cartographer with relational calculus and verify the algebraic query agrees.",
+    "turns": [
+      {"agent": "Cataloger", "file": "/agent-demos/relations-data.typ"},
+      {"agent": "Querier", "file": "/agent-demos/relations-query.typ"},
+      {"agent": "Verifier", "file": "/agent-demos/relations-check.typ"}
+    ]
+  },
+  {
+    "id": "citations",
+    "title": "The cited proof",
+    "task": "Cite a Mizar theorem, then prove a separate symbolic equality in OpenSet.",
+    "turns": [
+      {"agent": "Archivist", "file": "/agent-demos/citations-source.typ"},
+      {"agent": "Prover", "file": "/agent-demos/citations-proof.typ"},
+      {"agent": "Reporter", "file": "/agent-demos/citations-report.typ"}
+    ]
+  }
+]

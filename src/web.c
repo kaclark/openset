@@ -40,7 +40,7 @@ static char *read_file(const char *path, size_t limit, size_t *len) {
   if (fread(data, 1, (size_t)size, f) != (size_t)size) { free(data); fclose(f); return NULL; }
   fclose(f); data[size] = 0; *len = (size_t)size; return data;
 }
-static RunResult run_engine(const char *source, size_t source_len, bool image, bool prove, bool typst) {
+static RunResult run_engine(const char *source, size_t source_len, bool image, bool prove, bool typst, bool model) {
   RunResult result = {0}; long start = now_ms();
   char source_path[] = "/tmp/settyp-web-source-XXXXXX";
   char image_path[] = "/tmp/settyp-web-image-XXXXXX";
@@ -56,7 +56,8 @@ static RunResult run_engine(const char *source, size_t source_len, bool image, b
     close(pipefd[0]); dup2(pipefd[1], STDOUT_FILENO); dup2(pipefd[1], STDERR_FILENO); close(pipefd[1]);
     struct rlimit cpu = {.rlim_cur = 4, .rlim_max = 4}; setrlimit(RLIMIT_CPU, &cpu);
     struct rlimit memory = {.rlim_cur = 384 * 1048576, .rlim_max = 384 * 1048576}; setrlimit(RLIMIT_AS, &memory);
-    if (image) execl("./settyp", "settyp", "--png", source_path, image_path, (char *)NULL);
+    if (model) execlp("python3", "python3", "tools/model_bridge.py", source_path, (char *)NULL);
+    else if (image) execl("./settyp", "settyp", "--png", source_path, image_path, (char *)NULL);
     else if (typst) execl("./settyp", "settyp", "--export-typst", source_path, image_path, (char *)NULL);
     else if (prove) execl("./settyp", "settyp", "--prove", source_path, (char *)NULL);
     else execl("./settyp", "settyp", source_path, (char *)NULL);
@@ -78,12 +79,12 @@ static RunResult run_engine(const char *source, size_t source_len, bool image, b
       else if (errno != EINTR) { eof = true; break; }
     }
     if (!done && waitpid(pid, &status, WNOHANG) == pid) done = true;
-    if (!done && now_ms() - start > RUN_TIMEOUT_MS) { timed_out = true; kill(pid, SIGKILL); waitpid(pid, &status, 0); done = true; }
+    if (!done && now_ms() - start > (model ? 22000 : RUN_TIMEOUT_MS)) { timed_out = true; kill(pid, SIGKILL); waitpid(pid, &status, 0); done = true; }
     if (too_large && !done) { waitpid(pid, &status, 0); done = true; }
   }
   close(pipefd[0]); unlink(source_path); buffer[used] = 0;
   result.ms = now_ms() - start;
-  if (timed_out) { free(buffer); buffer = strdup("Run exceeded the 5 second limit"); used = strlen(buffer); }
+  if (timed_out) { free(buffer); buffer = strdup(model ? "Model exceeded the 22 second limit" : "Run exceeded the 5 second limit"); used = strlen(buffer); }
   else if (too_large) { free(buffer); buffer = strdup("Output exceeded the 1 MB limit"); used = strlen(buffer); }
   result.ok = !timed_out && !too_large && WIFEXITED(status) && WEXITSTATUS(status) == 0;
   if (image && result.ok) {
@@ -351,6 +352,27 @@ static void publish_activity(void) {
 }
 static void on_http(fio_http_s *h) {
   fio_str_info_s request_path = fio_http_path(h);
+  if (fio_http_method_is_get(h) && path_is(h, "/api/agents/model/status")) {
+    const char *url = getenv("OPENSET_MODEL_URL"), *name = getenv("OPENSET_MODEL_NAME"), *token = getenv("OPENSET_MODEL_ACCESS_TOKEN");
+    bool enabled = url && *url && name && *name && token && *token;
+    FIOBJ obj = fiobj_hash_new();
+    fiobj_hash_set2(obj, "enabled", 7, enabled ? fiobj_true() : fiobj_false());
+    obj_string(obj, "model", enabled ? name : "");
+    send_object(h, 200, obj); return;
+  }
+  if (fio_http_method_is_post(h) && path_is(h, "/api/agents/model")) {
+    if (!origin_allowed(h)) { send_error(h, 403, "Origin is not allowed"); return; }
+    const char *url = getenv("OPENSET_MODEL_URL"), *name = getenv("OPENSET_MODEL_NAME"), *token = getenv("OPENSET_MODEL_ACCESS_TOKEN");
+    if (!url || !*url || !name || !*name || !token || !*token) { send_error(h, 503, "Model connector is not configured"); return; }
+    size_t len = fio_http_body_length(h);
+    if (!len || len > 12288) { send_error(h, 413, "Model request is too large"); return; }
+    fio_http_body_seek(h, 0); fio_str_info_s body = fio_http_body_read(h, len);
+    RunResult result = run_engine(body.buf, body.len, false, false, false, true);
+    if (!result.ok) { result_free(&result); send_error(h, 502, "Model bridge failed or timed out"); return; }
+    char *json = result.text; result.text = NULL;
+    send_text(h, 200, "application/json; charset=utf-8", json, result.len);
+    result_free(&result); return;
+  }
   if (fio_http_method_is_get(h) && request_path.len > 20 && !memcmp(request_path.buf, "/api/library/source/", 20)) {
     char article[101]; size_t n = request_path.len - 20;
     if (n >= sizeof(article)) send_error(h, 400, "Mizar article is too long");
@@ -408,7 +430,7 @@ static void on_http(fio_http_s *h) {
     fio_http_body_seek(h, 0); fio_str_info_s body = fio_http_body_read(h, body_len);
     size_t source_len = 0; char *source = source_from_json(body.buf, body.len, &source_len, NULL);
     if (!source) { send_error(h, 400, "Expected JSON object with a nonempty source string"); return; }
-    RunResult result = run_engine(source, source_len, image, prove, typst); free(source);
+    RunResult result = run_engine(source, source_len, image, prove, typst, false); free(source);
     if (image && result.ok) {
       fio_http_status_set(h, 200); content_type(h, "image/png");
       fio_http_write(h, .buf = result.image, .len = result.image_len, .dealloc = free, .finish = 1);
@@ -440,7 +462,7 @@ static void ws_message(fio_http_s *h, fio_buf_info_s message, uint8_t is_text) {
   }
   static char running[] = "{\"type\":\"running\"}";
   fio_http_websocket_write(h, running, sizeof(running) - 1, 1);
-  RunResult result = run_engine(source, source_len, false, prove, false); free(source);
+  RunResult result = run_engine(source, source_len, false, prove, false, false); free(source);
   size_t len; char *json = json_result(result.ok, result.text, result.len, result.ms, &len);
   fio_http_websocket_write(h, json, len, 1); free(json);
   publish_activity(); result_free(&result);

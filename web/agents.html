@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f2ec">
+  <title>Agents · openset</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <script src="/theme.js"></script>
+  <script src="/pwa.js" defer></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="openset home">openset</a>
+      <nav class="nav" aria-label="Main navigation"><a href="/">EDITOR</a><a href="/examples.html">EXAMPLES</a><a href="/theorems.html">MIZAR</a><a class="current" aria-current="page" href="/agents.html">AGENTS</a></nav>
+      <button id="settingsToggle" class="settings-toggle" type="button" aria-label="Open settings" aria-controls="settingsDialog" aria-haspopup="dialog" aria-expanded="false" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 2.1 1.7.7 1.9-1.1 2.8 2.8-1.1 1.9.7 1.7 2.1.6v4l-2.1.6-.7 1.7 1.1 1.9-2.8 2.8-1.9-1.1-1.7.7-.6 2.1h-4l-.6-2.1-1.7-.7-1.9 1.1-2.8-2.8 1.1-1.9-.7-1.7L2 14v-4l2.1-.6.7-1.7-1.1-1.9 2.8-2.8 1.9 1.1 1.7-.7L10 2Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+    </div>
+  </header>
+  <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+    <div class="settings-heading"><h2 id="settingsTitle">SETTINGS</h2><button id="settingsClose" type="button" aria-label="Close settings">×</button></div>
+    <div class="settings-row"><span>ENGINE</span><span id="connection" class="connection" aria-live="polite"><i></i><span>CONNECTING</span></span></div>
+    <div class="settings-row"><span>APPEARANCE</span><button id="themeToggle" class="theme-choice" type="button" aria-label="Switch to dark mode" aria-pressed="false">DARK MODE</button></div>
+    <div class="settings-row" id="installRow" hidden><span>APP</span><button id="installApp" class="theme-choice" type="button">INSTALL OPENSET</button></div>
+  </dialog>
+  <div class="shell">
+    <main class="agents-page">
+      <div class="theorems-status"><span>EXECUTABLE AGENT LAB</span><span id="agentStatus" aria-live="polite">LOADING DEMO…</span></div>
+      <div class="agent-intro"><h1>Agents, as programs.</h1><p>Every turn is executable set theory. An agent's speech, public rationale, work, and checks live in one Typst source transcript.</p></div>
+      <div class="agent-toolbar">
+        <label for="demoSelect">DEMO</label><select id="demoSelect" aria-label="Choose agent demo"></select>
+        <button id="addTurn" type="button">+ TURN</button>
+        <button id="resetDemo" type="button">RESET</button>
+        <button id="runAgents" class="agent-run" type="button">▶ RUN ALL</button>
+        <button id="saveSource" type="button">SAVE .TYP</button>
+        <button id="saveTrace" type="button">SAVE TRACE</button>
+      </div>
+      <div class="agent-workspace">
+        <section class="agent-author" aria-label="Agent source editor">
+          <div class="agent-panel-heading"><span>TURN SOURCE</span><span id="turnMeta">—</span></div>
+          <div id="turnList" class="agent-turn-list" role="tablist" aria-label="Agent turns"></div>
+          <div class="editor-wrap agent-editor"><div id="agentLines" class="line-numbers" aria-hidden="true">1</div><div class="code-layer"><pre id="agentHighlight" aria-hidden="true"></pre><textarea id="agentSource" spellcheck="false" aria-label="Executable source for selected agent turn"></textarea></div></div>
+          <div class="agent-editor-footer">EDIT A TURN, THEN RUN THE FULL TRANSCRIPT</div>
+        </section>
+        <section class="agent-results" aria-label="Agent execution trace">
+          <div class="agent-panel-heading"><span>EXECUTION TRACE</span><span id="traceMeta">NO RUN YET</span></div>
+          <div id="agentTrace" class="agent-trace" aria-live="polite"></div>
+        </section>
+      </div>
+      <section class="agent-model-panel" aria-label="Optional model connector">
+        <div class="agent-panel-heading"><span>MODEL PROPOSAL</span><span id="modelStatus">CHECKING…</span></div>
+        <p>A configured chat model can propose the next executable turn. Review its source before running it. The demo agents above run locally without a model service.</p>
+        <div class="agent-model-controls"><textarea id="modelTask" maxlength="1000" aria-label="Task for the model" placeholder="Ask the model for a next step…"></textarea><input id="modelToken" type="password" autocomplete="off" aria-label="Model access token" placeholder="ACCESS TOKEN"><button id="askModel" type="button" disabled>ASK MODEL ↗</button></div>
+        <div id="modelMessage" class="agent-model-message" aria-live="polite"></div>
+      </section>
+    </main>
+    <footer><span>openset</span></footer>
+  </div>
+  <script src="/highlight.js" defer></script>
+  <script src="/agents.js" defer></script>
+</body>
+</html>

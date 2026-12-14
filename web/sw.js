@@ -1,7 +1,10 @@
-const CACHE = 'openset-shell-v11';
+const CACHE = 'openset-shell-v12';
 const SHELL = [
-  '/', '/index.html', '/examples.html', '/theorems.html',
-  '/style.css', '/theme.js', '/pwa.js', '/app.js', '/examples.js',
+  '/', '/index.html', '/examples.html', '/theorems.html', '/agents.html',
+  '/style.css', '/theme.js', '/pwa.js', '/app.js', '/examples.js', '/agents.js', '/agent-demos.json',
+  '/agent-demos/squares-plan.typ', '/agent-demos/squares-build.typ', '/agent-demos/squares-check.typ',
+  '/agent-demos/relations-data.typ', '/agent-demos/relations-query.typ', '/agent-demos/relations-check.typ',
+  '/agent-demos/citations-source.typ', '/agent-demos/citations-proof.typ', '/agent-demos/citations-report.typ',
   '/theorems.js', '/highlight.js', '/mizar-highlight.js', '/engine-worker.js', '/settyp-wasm.js', '/settyp-wasm.wasm', '/favicon.svg', '/favicon-dark.svg',
   '/manifest.json', '/icon-192.png', '/icon-512.png',
   '/api/examples', '/api/examples/sets', '/api/examples/proofs',
