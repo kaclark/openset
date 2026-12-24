@@ -46,7 +46,7 @@ curl -fsS "http://127.0.0.1:$port/api/agents/model/status" >"$json"
 grep -q '"enabled":false' "$json"
 curl -fsS "http://127.0.0.1:$port/manifest.json" >"$json"
 grep -q '"display": "standalone"' "$json"
-curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v14'
+curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v15'
 curl -fsS "http://127.0.0.1:$port/mizar-highlight.js" | grep -q 'highlightMizar'
 curl -fsS "http://127.0.0.1:$port/settyp-wasm.wasm" >"$png"
 test "$(od -An -tx1 -N4 "$png" | tr -d ' \n')" = '0061736d'
@@ -72,8 +72,8 @@ SETTYP_CATALOG="$json" python3 - <<'PY'
 import json, os
 with open(os.environ["SETTYP_CATALOG"]) as f:
     catalog = json.load(f)
-assert len(catalog) == 12
-assert {item["slug"] for item in catalog} == {"sets", "proofs", "symbolic", "maxflow", "ford", "deduction", "mizar", "lists", "algebra", "logic", "joins", "relational"}
+assert len(catalog) == 14
+assert {item["slug"] for item in catalog} == {"sets", "proofs", "symbolic", "binary", "prune", "maxflow", "ford", "deduction", "mizar", "lists", "algebra", "logic", "joins", "relational"}
 PY
 curl -fsS "http://127.0.0.1:$port/api/examples/relational" | grep -q 'cartographers'
 curl -fsS "http://127.0.0.1:$port/api/library/stats" >"$json"
@@ -113,7 +113,7 @@ import json, os
 with open(os.environ['SETTYP_MIZAR_JSON']) as f: results = json.load(f)
 assert len(results) == 1 and results[0]['id'] == 'XBOOLE_1:1'
 PY
-for name in sets proofs symbolic maxflow ford deduction mizar lists algebra logic joins relational; do
+for name in sets proofs symbolic binary prune maxflow ford deduction mizar lists algebra logic joins relational; do
   curl -fsS "http://127.0.0.1:$port/api/examples/$name" | grep -q '^#'
 done
 curl -fsS -X POST "http://127.0.0.1:$port/api/eval" -H 'content-type: application/json' \

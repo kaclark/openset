@@ -407,6 +407,7 @@ const char *example_file(fio_str_info_s slug) {
     {"maxflow", "proofs/max-flow-min-cut.typ"}, {"symbolic", "proofs/sets.typ"},
     {"network", "proofs/network.typ"}, {"forddefs", "proofs/ford.typ"},
     {"ford", "proofs/ford-fulkerson.typ"},
+    {"binary", "examples/binary-search.typ"}, {"prune", "proofs/binary-search.typ"},
   };
   for (size_t i = 0; i < sizeof(examples) / sizeof(examples[0]); ++i)
     if (slug.len == strlen(examples[i].slug) && !memcmp(slug.buf, examples[i].slug, slug.len))

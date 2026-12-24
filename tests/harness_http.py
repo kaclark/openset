@@ -35,6 +35,8 @@ assert not api("check", source="#cite MIZAR:GLIB_005:19")["ok"]
 assert not api("unknown")["ok"]
 assert dict(ok=True, **api("demo", graphics=False)["check"]) == record
 assert api("ford", graphics=False)["check"]["imports"] == ["GLIB_005:12", "GLIB_005:17", "GLIB_005:19"]
+assert api("binary", graphics=False)["check"]["theorems"] == ["prune", "exhausted"]
+assert b"PROVED  prune, exhausted" in viewer("--binary")
 assert b"PROVED" in viewer("--check", "proofs/sets.typ")
 assert b"INHERITED" in viewer("--ford")
 plain = viewer("--graphics", "text", "--demo")
@@ -46,6 +48,22 @@ if not (shutil.which("pandoc") and shutil.which("typst")):
 doc = api("render", markdown=r"Let $A\subseteq V$ and $x\in A$.", columns=72)
 assert "png" in doc and base64.b64decode(doc["png"]).startswith(b"\x89PNG"), doc.get("warning")
 assert "png" not in api("render", markdown="![secret](/etc/passwd)")
+message = (r"Let $x\in V\qquad x=x$." + "\n\n```openset\n#proof\n"
+           "#theorem claim(x:V) = $ x == x $\nauto\nqed\n```\n\nThis proves $x=x$.")
+chat = api("codex_reply", prompt="Prove reflexivity", markdown=message)
+assert chat["check"]["verdict"] == "PROVED" and chat["markdown"] == message
+assert ["png" in part for part in chat["parts"]] == [True, False, True]
+assert chat["parts"][1]["source"].startswith("#proof\n#theorem claim")
+assert chat["parts"][1]["language"] == "openset"
+# A real binary search answer combined quotes, boxed math, and pseudocode.
+lesson = ("> The target lies in $C$.\n\n```text\nwhile left <= right:\n    return mid\n```\n\n"
+          + "The candidate set shrinks.\n\n" * 70 + r"$$\boxed{O(\log n)}$$")
+pages = api("render", markdown=lesson, columns=106)
+assert "warning" not in pages and len(pages["parts"]) > 3
+assert pages["parts"][1]["language"] == "text"
+assert all("png" in part for index, part in enumerate(pages["parts"]) if index != 1)
+mixed = api("render", markdown=lesson + "\n\n```python\npass\n```\n\n![secret](/etc/passwd)")
+assert "warning" in mixed and "png" in mixed["parts"][0] and "png" not in mixed["parts"][-1]
 assert b"\x1b]1337;File=inline=1;" in viewer("--graphics", "iterm", "--ford")
 graphics = viewer("--graphics", "kitty", "--demo")
 packets = re.findall(rb"\x1b_G([^;]+);(.*?)\x1b\x5c", graphics)
@@ -61,16 +79,21 @@ if shutil.which("tmux"):
     # Use a private tmux server. Confirm that image cells land in actual
     # scrollback, including their marks, instead of a cursor-position overlay.
     prefix = ["tmux", "-L", "openset-test-" + str(os.getpid()), "-f", "/dev/null"]
-    command = f"tmux set -p allow-passthrough on; ./openset --url {url} --graphics kitty --ford; echo DONE; sleep 15"
+    command = f'./openset --url {url} --graphics kitty --ford; echo DONE; sleep 15'
     try:
-        subprocess.run(prefix + ["new-session", "-d", "-x", "83", "-y", "9", command], check=True)
+        subprocess.run(prefix + ["new-session", "-d", "-x", "83", "-y", "9", "sleep 15"], check=True)
+        # Only the viewer pane has passthrough. Its launcher may still have focus.
+        pane = subprocess.check_output(prefix + ["new-window", "-dP", "-F", "#{pane_id}", command],
+                                       text=True).strip()
         for _ in range(70):
-            history = subprocess.check_output(prefix + ["capture-pane", "-p", "-S", "-"]).decode()
+            history = subprocess.check_output(prefix + ["capture-pane", "-t", pane, "-p", "-S", "-"]).decode()
             if "DONE" in history:
                 break
             time.sleep(.1)
         assert "INHERITED" in history and len(history.splitlines()) > 9
         assert "\U0010eeee\u0305\u0305" in history.splitlines()[0]
+        assert not subprocess.check_output(prefix + ["show-options", "-pv", "-t", pane, "allow-passthrough"]).strip()
+        assert subprocess.check_output(prefix + ["show-options", "-Apv", "allow-passthrough"]).strip() == b"off"
     finally:
         subprocess.run(prefix + ["kill-server"], stderr=subprocess.DEVNULL)
 print("harness and terminal graphics tests passed")

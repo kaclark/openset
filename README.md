@@ -9,8 +9,9 @@ terminal. The browser editor, [MCP tools](#connect-an-agent-with-mcp), and
 ## Quick start
 
 Run these commands from the repository root. Docker Compose builds the server,
-including the Mizar index, Pandoc, and Typst. The viewer needs only Python 3
-and its standard library. The examples work without a model or API key.
+including the Mizar index, Pandoc, and Typst. The examples need only Python 3
+on the viewer machine. [Chat](#ask-codex-in-the-viewer) uses your local
+Codex CLI and login by default.
 
 ```sh
 docker compose up --build -d
@@ -35,6 +36,7 @@ directly to a task.
 | What you want to do | Where to start |
 | --- | --- |
 | Evaluate a set comprehension | [Set builder](http://127.0.0.1:7980/?example=sets) |
+| Trace binary search and check the invariant | [Candidate sets](http://127.0.0.1:7980/?example=binary) and [deductive proof](http://127.0.0.1:7980/?example=prune) |
 | Prove an identity for arbitrary sets | [Symbolic set proofs](http://127.0.0.1:7980/?example=symbolic) |
 | Read a proof that uses Mizar | [Ford–Fulkerson](http://127.0.0.1:7980/?example=ford) |
 | Check max-flow min-cut for real capacities | [General theorem](http://127.0.0.1:7980/?example=maxflow) |
@@ -49,17 +51,16 @@ survives a normal shutdown. To run without Docker, see the
 
 ### Kitty and tmux
 
-In a Kitty window, run `./openset --graphics kitty`. **Inside tmux**, enable
-passthrough in the viewer pane first. These commands were tested in
-Kitty 0.32.2 with tmux 3.4.
+In a Kitty window, run the command below. **Inside tmux**, the viewer enables
+graphics passthrough in its own pane and restores the previous setting on
+normal exit. Tested in Kitty 0.32.2 with tmux 3.4.
 
 ```sh
-tmux set -p allow-passthrough on
 ./openset --graphics kitty
 ```
 
-At the `openset>` prompt, type `/ford` or `/demo`. To go straight to a
-proof from the shell, run `./openset --graphics kitty --ford`.
+At the `openset>` prompt, type a question or try `/binary`, `/ford`, or
+`/demo`. To go straight to a proof from the shell, run `./openset --graphics kitty --ford`.
 
 ![Ford–Fulkerson in Kitty and tmux with inline equations, a transparent background, and the three Mizar dependencies](docs/terminal.png)
 
@@ -73,10 +74,62 @@ as rows in normal terminal history. Scroll back with tmux copy mode
 remain selectable text. Terminal image cache eviction or reattachment can
 remove images from older rows. Run the command again to redraw them.
 
+### Ask Codex in the viewer
+
+Install the Codex CLI on the machine running the viewer. Run `codex login`
+once if you haven't signed in. Start the viewer in Kitty as shown above,
+then type directly at the prompt.
+
+```text
+openset> Explain binary search in set theory. Use zero-based indices.
+openset> What changes if the target occurs twice?
+openset> /new
+openset> Give a mechanical proof that the intersection of two sets is a subset of the first.
+```
+
+For one answer from the shell, run
+
+```sh
+./openset --graphics kitty --ask "Explain binary search in set theory."
+```
+
+While Codex works, the viewer shows elapsed time, public updates and a
+three-line live preview. The typeset reply replaces the preview in normal
+scrollback. Proofs and other fenced code stay selectable with syntax
+highlighting. Set `NO_COLOR=1` to turn off terminal text colors. Redirected
+output contains the final answer and any verdict without progress or ANSI
+escapes. Press `Ctrl-c` while Codex is working to cancel the request.
+
+![A live Codex conversation in Kitty and tmux with typeset equations, highlighted OpenSet source and a PROVED verdict](docs/terminal-codex.png)
+
+Each question starts the local [Codex app server](https://learn.chatgpt.com/docs/app-server)
+over private standard input and output pipes with `--approve-for-me` and
+[automatic approval review](https://learn.chatgpt.com/docs/developer-commands?surface=cli).
+The viewer requests an ephemeral thread in a temporary directory. It uses
+your local login and model settings, with shell commands, hooks, plugins,
+MCP servers, apps, web search and subagents disabled for the call. Tested
+with Codex CLI 0.179.0. No additional port is opened.
+
+OpenSet prepares the conversation for Codex and typesets the final reply.
+Both services see the conversation. OpenSet keeps the last
+eight messages, including proof feedback, and clears inactive sessions after
+a day on the next successful chat. Use `/new` for fresh context. The first
+fenced `openset` or `typ` block beginning with `#proof` is checked and remains
+selectable in scrollback. The verdict applies only to that block. Saving a
+proof requires an explicit upload.
+
+For a repeatable example without a model call, run `./openset --binary`.
+The [lesson](proofs/binary-search.md) explains the halving bound. The
+[proof](proofs/binary-search.typ) checks that a failed comparison shrinks the
+candidate set while preserving every match, and that exhaustion implies absence.
+In the [finite trace](examples/binary-search.typ), change the target from 18
+to 17 to try an unsuccessful search.
+
 ### Commands
 
 | At the `openset>` prompt | From the shell | Result |
 | --- | --- | --- |
+| `/binary` | `./openset --binary` | Check and explain the binary search invariant. |
 | `/demo` | `./openset --demo` | Check and explain real-capacity max-flow min-cut. |
 | `/ford` | `./openset --ford` | Check and explain the Mizar-backed Ford–Fulkerson proof. |
 | `/render notes.md` | `./openset --render notes.md` | Typeset a local Markdown file on the server. |
@@ -84,7 +137,7 @@ remove images from older rows. Run the command again to redraw them.
 | `/upload proof.typ` | `./openset --upload proof.typ` | Check, store, and print the proof ID. |
 | `/list` | `./openset --list` | Show the latest 50 stored IDs and theorem names. |
 | `/get ID` | `./openset --get ID` | Retrieve the source and check it again. |
-| Type a question | `./openset --ask "Explain a cut"` | Ask the [configured model](#optional-model-connector). |
+| Type a question | `./openset --ask "Explain a cut"` | Ask Codex or the [optional server model](#optional-model-connector). |
 | `/new` or `/quit` | | Start a fresh conversation or close the viewer. |
 
 Use `--graphics auto` (the default), `kitty`, `iterm`, or `text`.
@@ -92,8 +145,8 @@ Direct iTerm2 and WezTerm sessions can use `--graphics iterm`. Text mode
 preserves the TeX source for copying and logs. Automatic mode uses text when
 stdout is redirected.
 
-If the server runs elsewhere, you only need the [openset script](openset)
-and Python 3 on the viewer machine. Set `OPENSET_URL` or pass `--url` with
+If the server runs elsewhere, copy the [openset script](openset) to the
+viewer machine. Set `OPENSET_URL` or pass `--url` with
 the server's base URL, without `/mcp`. Files passed to the viewer are read
 locally and sent to that server for checking or rendering.
 
@@ -303,7 +356,9 @@ inspect `structuredContent.verdict` and `imports` before relying on the claim.
 
 ## Optional model connector
 
-The terminal can send questions to a configured chat model. The browser's
+To use a server model, launch `./openset --provider server` or set
+`OPENSET_PROVIDER=server`. This route works without a local Codex CLI.
+The browser's
 [agent lab](http://127.0.0.1:7980/agents.html) can ask the same provider to
 propose finite OpenSet source. Both features are optional.
 
@@ -320,16 +375,11 @@ Docker host. After changing the settings, rerun `docker compose up -d`.
 
 ```sh
 curl -fsS http://127.0.0.1:7980/api/agents/model/status
-./openset --ask "Explain why the capacity of every cut bounds a feasible flow."
+./openset --provider server --ask "Explain why the capacity of every cut bounds a feasible flow."
 ```
 
-For follow-ups, run `./openset` and enter questions at the prompt. The
-server retains the last eight messages, including verification feedback.
-It clears sessions inactive for a day on the next successful chat.
-A response can include a fenced `openset` or `typ` block beginning with
-`#proof`. The harness checks the first matching block and includes the result
-in the next turn. Only the formal block receives a verdict. Saving a proof
-requires an explicit upload.
+The server model and local Codex use separate session histories. The
+browser's agent lab uses the server connector only.
 
 In the browser, **Ask Model** adds a proposed turn for review. **Run All**
 executes the transcript. Later turns can reuse earlier bindings. The three
@@ -368,24 +418,31 @@ curl -fsS http://127.0.0.1:7980/api/harness \
 | `WS /ws` | Send `{"source":"...","mode":"prove"}` or omit `mode` to evaluate. Receive status, result, and generic activity messages. |
 
 The harness accepts `check` and `upload` with `source`, `get` with `id`,
-and `list` without arguments. For typeset output, use `demo`, `ford`,
-`render` with `markdown`, or `ask` with `prompt` and `token`. Send the
-returned `session` on follow-up questions. Set `columns` to the terminal
-width and `graphics` to `false` to omit the base64 PNG.
+and `list` without arguments. For typeset output, use `demo`, `ford`, `binary`,
+`render` with `markdown`, or `ask` with `prompt` and `token` for the server model.
+Local Codex clients send `codex_prompt` with `prompt`, pass the returned
+`prompt` to Codex, then send `codex_reply` with the original question in
+`prompt` and the answer in `markdown`. Include the previous reply's `session`
+in both requests for follow-ups. Set `columns` to the terminal width. With
+graphics enabled, read `png` for a short answer or ordered `parts` for longer
+answers and fenced code. Each part has either `png` and `markdown`, or
+`source` and `language`. If rendering fails for a section, its Markdown is
+returned as source alongside the other typeset sections. Set `graphics` to
+`false` to omit images.
 
 ### Storage and limits
 
 - Compose publishes the listener on loopback. **Proof storage is shared and
   unauthenticated.** Anyone with access can upload and retrieve proofs.
   Restrict access to trusted clients if you expose the server through a proxy.
-  The model access token applies only to model requests.
+  The model access token applies only to the server model connector.
 - The Compose `proofs` volume mounts at `/app/state`. A native server uses
   `OPENSET_STATE_DIR` or `./state`. The SQLite database stores proofs and
   model sessions, with a 64 MiB limit at the default page size.
 - Programs are limited to 32,768 UTF-8 bytes. The harness accepts 16,000 bytes
   of Markdown or 2,000 bytes per model prompt. Evaluation and `/api/prove`
-  have a five-second wall limit. The harness has 28 seconds including
-  model requests and rendering.
+  have a five-second wall limit. Each harness request has 28 seconds.
+  The viewer allows up to 180 seconds for local Codex between requests.
 - The server runs workers with CPU, memory, and output limits. Browser
   requests and WebSocket connections support the same origin and
   `https://openset.piprocess.org`. The vendored facil.io revision is recorded
@@ -541,4 +598,5 @@ Duplicate rows collapse. Server-side OpenSet programs can query only
 | A proof file appears as prose | Piped input defaults to Markdown. Use `./openset --check - < proofs/sets.typ` to check a program from stdin. |
 | A citation resolves but an import fails | Only registered typed mappings can be imported. On a native install, run `make mml-index` and check the ID and required definitions. |
 | Opening `/mcp` in a browser returns 405 | The endpoint accepts POST. Try the [JSON-RPC example](#connect-an-agent-with-mcp). |
-| Chat says the model is unavailable | Inspect `/api/agents/model/status` and the [connector settings](#optional-model-connector). The proof demos run without a provider. |
+| Codex chat fails | Check `codex login status` and `codex --approve-for-me app-server --help`. The proof demos run without Codex. |
+| Server model is unavailable | Inspect `/api/agents/model/status` and the [connector settings](#optional-model-connector). |

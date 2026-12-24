@@ -119,6 +119,17 @@ assert source == proof["content"][0]["text"] == Path("examples/deduction.typ").r
 assert "VERDICT PROVED" in call("openset_prove", {"source": source})["content"][0]["text"]
 assert "= OpenSet deductive proof" in call("openset_export_typst", {"source": source})["content"][0]["text"]
 
+search = call("openset_examples", {"slug": "binary"})["structuredContent"]["source"]
+assert search == Path("examples/binary-search.typ").read_text()
+for target, expected in ((18, "{5}"), (17, "{}")):
+    trace = {"source": search.replace("#let x = $ 18 $", f"#let x = $ {target} $")}
+    assert call("openset_eval", trace)["content"][0]["text"].splitlines()[-1] == expected
+    assert "VERDICT VERIFIED" in call("openset_prove", trace)["content"][0]["text"]
+invariant = call("openset_examples", {"slug": "prune"})["structuredContent"]["source"]
+assert invariant == Path("proofs/binary-search.typ").read_text()
+assert call("openset_prove", {"source": invariant})["content"][0]["text"].count("VERDICT PROVED") == 2
+call("openset_prove", {"source": invariant.replace("leftOrder rightOrder", "leftOrder")}, error=True)
+
 math = {"source": "$ {x * x | x in [1, 2, 3, 4], x > 2} $"}
 evaluation = call("openset_eval", math, version=modern)
 data = evaluation["structuredContent"]

@@ -73,6 +73,8 @@ def typeset(markdown, columns):
 #set par(leading: 0.67em, spacing: 1.05em)
 #show heading: set text(fill: rgb("f4c887"), weight: "bold")
 #show strong: set text(fill: rgb("f4c887"))
+#show quote: set text(fill: rgb("b4cbff"), style: "italic")
+#show raw: set text(fill: rgb("b4cbff"))
 #show math.equation: set text(fill: rgb("88e4cd"))
 #show math.equation.where(block: true): set text(size: 15pt)
 '''
@@ -87,38 +89,57 @@ def typeset(markdown, columns):
         markup = run(["pandoc", "--sandbox", "--fail-if-warnings", "--wrap=none",
                       "-f", "markdown-raw_html-raw_tex-raw_attribute-yaml_metadata_block-auto_identifiers",
                       "-t", "typst"], markdown).decode()
-        # Limit the functions Pandoc can emit. No image IO, external packages,
-        # imports, raw directives or links. Typst gets an empty filesystem root.
-        require(not re.search(r"(?<!\\)#(?!(?:strong|emph|scale|strike|underline|super|sub|text|linebreak)\b)", markup),
+        # Pandoc emits fixed calls for block quotes, TeX qquad and boxed math.
+        # Keep image IO, packages, arbitrary calls and links out of the compiler.
+        box = "#box(stroke: black, inset: 3pt, ["
+        require(not re.search(r"(?<!\\)#(?!(?:strong|emph|scale|strike|underline|super|sub|text|linebreak)\b)",
+                              markup.replace(box, "").replace("#quote(block: true)[", "").replace("#h(2em)", "")),
                 "Unsupported markup in typeset document")
+        markup = markup.replace(box, '#box(stroke: rgb("88e4cd"), inset: 5pt, [')
         png = run(["typst", "compile", "--root", directory, "-j", "1", "--ignore-system-fonts",
                    "--format", "png", "--ppi", "144", "-", "-"], theme + markup)
         require(png.startswith(b"\x89PNG") and len(png) < 5 * 1024**2, "Image too large")
         return base64.b64encode(png).decode()
 
 
-def agent(request):
+def agent(request, action):
     task = field(request, "prompt", 2000)
     sid = request.get("session")
+    # A local Codex conversation cannot read a server model's history, even
+    # if the same session identifier is accidentally passed to both routes.
+    prefix = "" if action == "ask" else "codex:"
     history = []
     if sid:
         require(type(sid) is str and re.fullmatch("[a-f0-9]{48}", sid), "Invalid session")
         with database() as db:
-            entry = db.execute("SELECT history FROM sessions WHERE id=?", (sid,)).fetchone()
+            entry = db.execute("SELECT history FROM sessions WHERE id=?", (prefix + sid,)).fetchone()
             require(entry, "Unknown session")
             history = json.loads(entry[0])
     else:
         sid = secrets.token_hex(24)
-    instructions = """Explain mathematics with precise prose and inline LaTeX dollar math.
-Use double dollar math for display equations. Do not use Unicode math or raw Typst.
-For requested mechanical proofs include one complete OpenSet proof fenced as openset.
-The server checks it. Only claim success after receiving a verdict. Syntax example:
-""" + (ROOT / "proofs/sets.typ").read_text()
     history.append({"role": "user", "content": task})
-    model, reply = complete([{"role": "system", "content": instructions}] + history, request.get("token"))
+    if action == "codex_reply":
+        model, reply = "codex", field(request, "markdown", 16000)
+    else:
+        instructions = """Explain mathematics with precise prose and inline LaTeX dollar math.
+Use $...$ inline and $$...$$ for short display equations. Use plain Markdown with no tables,
+links, Unicode math, raw Typst, or HTML. Keep your answer under 12000 UTF-8 bytes.
+For requested mechanical proofs include one complete OpenSet proof fenced as openset.
+The server checks it. Only claim success after receiving a verdict.
+For subset(A,B), first use intro x to fix an arbitrary element, then prove membership
+implication. For set equality use ext x. Use auto only after introducing the element.
+Each proof command goes on its own line. Syntax example:
+""" + (ROOT / "proofs/sets.typ").read_text()
+        if action == "codex_prompt":
+            # The server only prepares text. No HTTP request can launch Codex.
+            return dict(prompt=instructions + "\nAnswer the last user question in this conversation. "
+                        "Give a short public progress update before a long answer. "
+                        "Use no tools or shell commands.\n" +
+                        json.dumps(history, ensure_ascii=False))
+        model, reply = complete([{"role": "system", "content": instructions}] + history, request.get("token"))
     history.append({"role": "assistant", "content": reply})
     result = dict(session=sid, model=model, markdown=reply)
-    block = re.search(r"^\x60{3}(?:openset|typ)\s*\n(#proof\s*\n.*?)^\x60{3}\s*$", reply, re.M | re.S)
+    block = PROOF_BLOCK.search(reply)
     if block:
         try:
             result["check"] = checked(block[1])
@@ -127,8 +148,35 @@ The server checks it. Only claim success after receiving a verdict. Syntax examp
         history.append({"role": "user", "content": "OpenSet verifier: " + json.dumps(result["check"])[:1500]})
     with database() as db:
         db.execute("DELETE FROM sessions WHERE updated < unixepoch() - 86400")
-        db.execute("INSERT OR REPLACE INTO sessions VALUES (?,?,unixepoch())", (sid, json.dumps(history[-8:])))
+        db.execute("INSERT OR REPLACE INTO sessions VALUES (?,?,unixepoch())", (prefix + sid, json.dumps(history[-8:])))
     return result
+
+
+PROOF_BLOCK = re.compile(r"^`{3}(?:openset|typ)[ \t]*\n(#proof[ \t]*\n.*?)^`{3}[ \t]*$", re.M | re.S)
+CODE_BLOCK = re.compile(r"^`{3}([\w.+-]*)[ \t]*\n(.*?)^`{3}[ \t]*$", re.M | re.S)
+
+
+def sections(markdown):
+    """Keep code selectable and long answers within Kitty's placement limits."""
+    start = 0
+    for block in CODE_BLOCK.finditer(markdown):
+        yield from prose(markdown[start:block.start()])
+        yield dict(source=block[2], language=block[1])
+        start = block.end()
+    yield from prose(markdown[start:])
+
+
+def prose(text):
+    start = 0
+    display = False
+    for match in re.finditer(r"(?<!\\)\$\$|\n\n+", text):
+        if match[0] == "$$":
+            display = not display
+        elif not display and (match.end() - start > 1500 or text.count("\n", start, match.end()) > 34):
+            yield dict(markdown=text[start:match.end()])
+            start = match.end()
+    if text[start:].strip():
+        yield dict(markdown=text[start:])
 
 
 def handle(request):
@@ -136,20 +184,33 @@ def handle(request):
     action = field(request, "action", 20)
     if action in ("check", "upload", "get", "list"):
         return proofs(request, action)
-    if action in ("demo", "ford"):
-        demo = ROOT / "proofs" / ("ford-fulkerson" if action == "ford" else "max-flow-min-cut")
+    demos = {"demo": "max-flow-min-cut", "ford": "ford-fulkerson", "binary": "binary-search"}
+    if action in demos:
+        demo = ROOT / "proofs" / demos[action]
         result = dict(markdown=demo.with_suffix(".md").read_text(), check=checked(demo.with_suffix(".typ").read_text()))
     elif action == "render":
         result = dict(markdown=field(request, "markdown", 16000))
-    elif action == "ask":
-        result = agent(request)
+    elif action == "codex_prompt":
+        return agent(request, action)
+    elif action in ("ask", "codex_reply"):
+        result = agent(request, action)
     else:
         raise Invalid("Unknown harness action")
     if request.get("graphics", True):
-        try:
-            result["png"] = typeset(result["markdown"], request.get("columns", 80))
-        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
-            result["warning"] = str(error)
+        parts = list(sections(result["markdown"]))
+        for part in parts:
+            if "markdown" in part:
+                try:
+                    part["png"] = typeset(part["markdown"], request.get("columns", 80))
+                except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+                    # One unsupported section must not discard other equations.
+                    result["warning"] = str(error)
+                    part["source"] = part.pop("markdown")
+                    part["language"] = "markdown"
+        if len(parts) == 1 and "png" in parts[0]:
+            result["png"] = parts[0]["png"]
+        else:
+            result["parts"] = parts
     return result
 
 
