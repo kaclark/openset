@@ -9,8 +9,8 @@ all: settyp settyp-web
 settyp: src/settyp.c src/render.c src/render.h src/sqlite_abi.h
 	$(CC) $(CFLAGS) $(RENDER_CFLAGS) -o $@ src/settyp.c src/render.c $(RENDER_LIBS) $(SQLITE_LIBS)
 
-settyp-web: src/web.c src/sqlite_abi.h vendor/fio-stl.h settyp
-	$(CC) $(CFLAGS) -pthread -isystem vendor -o $@ src/web.c -lm $(SQLITE_LIBS)
+settyp-web: src/web.c src/web.h src/mcp.c src/sqlite_abi.h vendor/fio-stl.h settyp
+	$(CC) $(CFLAGS) -pthread -isystem vendor -o $@ src/web.c src/mcp.c -lm $(SQLITE_LIBS)
 
 third_party/mizar/mml.sqlite: tools/build_mml_index.py third_party/mizar/manifest.json
 	python3 tools/build_mml_index.py
@@ -31,6 +31,7 @@ serve: settyp-web
 
 test: settyp mml-index
 	sh ./tests/run.sh
+	python3 ./tests/deduction.py
 
 test-web: settyp-web mml-index
 	sh ./tests/web.sh

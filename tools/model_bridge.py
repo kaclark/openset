@@ -38,39 +38,18 @@ def emit(**data):
     print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
 
 
-def main():
+def complete(messages, token):
     url = os.getenv("OPENSET_MODEL_URL", "").strip()
     model = os.getenv("OPENSET_MODEL_NAME", "").strip()
     access = os.getenv("OPENSET_MODEL_ACCESS_TOKEN", "")
     if not url or not model or not access:
-        emit(ok=False, error="Model connector is not configured")
-        return
+        raise ValueError("Model connector is not configured")
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        emit(ok=False, error="Model URL must be HTTP or HTTPS")
-        return
-    try:
-        request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    except (IndexError, OSError, ValueError):
-        emit(ok=False, error="Invalid model request")
-        return
-    if not isinstance(request, dict) or not isinstance(request.get("token"), str) or not hmac.compare_digest(request["token"], access):
-        emit(ok=False, error="Model access token is invalid")
-        return
-    task, context, feedback = request.get("task"), request.get("context", ""), request.get("feedback", "")
-    if (not isinstance(task, str) or not task.strip() or len(task) > 1000
-            or not isinstance(context, str) or len(context) > 10000
-            or not isinstance(feedback, str) or len(feedback) > 8000):
-        emit(ok=False, error="Task, context, or feedback is too long")
-        return
-    payload = {
-        "model": model,
-        "stream": False,
-        "messages": [
-            {"role": "system", "content": SYSTEM},
-            {"role": "user", "content": f"Task:\n{task.strip()}\n\nEarlier executable turns:\n{context}\n\nExecution evidence:\n{feedback}"},
-        ],
-    }
+        raise ValueError("Model URL must be HTTP or HTTPS")
+    if not isinstance(token, str) or not hmac.compare_digest(token.encode(), access.encode()):
+        raise ValueError("Model access token is invalid")
+    payload = {"model": model, "stream": False, "messages": messages}
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     api_key = os.getenv("OPENSET_MODEL_API_KEY", "")
     if api_key:
@@ -88,6 +67,35 @@ def main():
             source = data.get("message", {}).get("content")
         if not isinstance(source, str):
             raise ValueError("Model did not return text")
+        if not source.strip() or len(source) > 8000 or "\x00" in source:
+            raise ValueError("Model source is empty or too large")
+        return model, source.strip()
+    except HTTPError as error:
+        raise ValueError(f"Model endpoint returned HTTP {error.code}") from None
+    except (URLError, TimeoutError):
+        raise ValueError("Model endpoint could not be reached") from None
+
+
+def main():
+    try:
+        request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    except (IndexError, OSError, ValueError):
+        emit(ok=False, error="Invalid model request")
+        return
+    if not isinstance(request, dict):
+        emit(ok=False, error="Invalid model request")
+        return
+    task, context, feedback = request.get("task"), request.get("context", ""), request.get("feedback", "")
+    if (not isinstance(task, str) or not task.strip() or len(task) > 1000
+            or not isinstance(context, str) or len(context) > 10000
+            or not isinstance(feedback, str) or len(feedback) > 8000):
+        emit(ok=False, error="Task, context, or feedback is too long")
+        return
+    try:
+        model, source = complete([
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": f"Task:\n{task.strip()}\n\nEarlier executable turns:\n{context}\n\nExecution evidence:\n{feedback}"},
+        ], request.get("token"))
         source = source.strip()
         if source.startswith("```"):
             lines = source.splitlines()
@@ -96,10 +104,6 @@ def main():
         if not source or len(source) > 8000 or "\x00" in source:
             raise ValueError("Model source is empty or too large")
         emit(ok=True, model=model, source=source)
-    except HTTPError as error:
-        emit(ok=False, error=f"Model endpoint returned HTTP {error.code}")
-    except (URLError, TimeoutError):
-        emit(ok=False, error="Model endpoint could not be reached")
     except (ValueError, UnicodeError) as error:
         emit(ok=False, error=str(error))
 

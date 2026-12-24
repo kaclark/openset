@@ -3,3 +3,4 @@ settyp-web
 third_party/mizar/mml.sqlite
 __pycache__/
 *.pyc
+state/

@@ -1,4 +1,4 @@
-const CACHE = 'openset-shell-v12';
+const CACHE = 'openset-shell-v14';
 const SHELL = [
   '/', '/index.html', '/examples.html', '/theorems.html', '/agents.html',
   '/style.css', '/theme.js', '/pwa.js', '/app.js', '/examples.js', '/agents.js', '/agent-demos.json',
@@ -8,7 +8,7 @@ const SHELL = [
   '/theorems.js', '/highlight.js', '/mizar-highlight.js', '/engine-worker.js', '/settyp-wasm.js', '/settyp-wasm.wasm', '/favicon.svg', '/favicon-dark.svg',
   '/manifest.json', '/icon-192.png', '/icon-512.png',
   '/api/examples', '/api/examples/sets', '/api/examples/proofs',
-  '/api/examples/deduction', '/api/examples/mizar', '/api/examples/lists',
+  '/api/examples/symbolic', '/api/examples/maxflow', '/api/examples/ford', '/api/examples/deduction', '/api/examples/mizar', '/api/examples/lists',
   '/api/examples/algebra', '/api/examples/logic', '/api/examples/joins',
   '/api/examples/relational', '/api/library/theorem/XBOOLE_1:1'
 ];

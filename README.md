@@ -26,6 +26,72 @@ chafa examples/sets.png
 make test
 ```
 
+## General deduction and the terminal viewer
+
+A program beginning with `#proof` uses OpenSet's symbolic proof checker.
+See the [proof language, trust boundary and Mizar mappings](docs/proofs.md).
+The native CLI and server worker for these proofs require Linux and Python 3.
+The web editor checks them on the server, so this mode requires a connection.
+The older finite evaluator remains available in browser WebAssembly.
+
+```sh
+make all mml-index
+./settyp --prove proofs/sets.typ
+./settyp --prove proofs/ford-fulkerson.typ
+./settyp --prove proofs/max-flow-min-cut.typ
+docker compose up --build -d
+./openset --ford
+./openset --demo
+./openset --upload proofs/max-flow-min-cut.typ
+./openset --list
+```
+
+The first graph proof inherits Ford–Fulkerson correctness from a pinned
+Mizar interpretation. The second proves max-flow min-cut for arbitrary
+nonnegative real capacities by induction on the edges. Select **Run** in
+the [Ford–Fulkerson](http://127.0.0.1:7980/?example=ford) or
+[max-flow min-cut](http://127.0.0.1:7980/?example=maxflow) editor.
+Click an inherited theorem ID to open the local Mizar source at its proof.
+
+The `openset` executable needs only Python's standard library. Run it without
+arguments for interactive input. Use `--url` or `OPENSET_URL` to select a
+different server. Compose includes Pandoc 3.15 and Typst 0.15.1. For a native
+server, put both binaries on the server's PATH to enable graphical output.
+
+| Command | What it does |
+| --- | --- |
+| `./openset --render notes.md` | Typeset Markdown with inline `$...$` and display `$$...$$` TeX math. Piped input works too. |
+| `./openset --check file.typ` | Check a complete symbolic proof without storing it. |
+| `./openset --upload file.typ` | Check and store a proof. Repeat submissions of identical source return the same ID. |
+| `./openset --get ID` | Retrieve the complete source and recheck with the current kernel. |
+| `./openset --ask "Explain a cut"` | Use the server's optional model connector with `OPENSET_MODEL_ACCESS_TOKEN`. |
+
+The server keeps the eight most recent model messages and removes inactive
+sessions after a day on the next successful chat. Use `/new` to start over.
+Model responses can include a fenced `openset` proof. The server checks the
+first such block and returns evidence for the next turn. Upload is explicit.
+Only the formal program receives a verdict. Prose is explanatory.
+
+Rendered equations and prose have a transparent background by default.
+The foreground colors work best on a dark terminal theme.
+
+For Kitty in tmux, use a true-color client and enable passthrough in the
+viewer pane. The client emits ordinary scrollback rows using Kitty graphics
+placeholders and leaves the alternate screen alone.
+
+```sh
+tmux set -p allow-passthrough on
+./openset --graphics kitty --demo
+```
+
+Kitty and compatible terminals use the [graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders).
+Direct iTerm2 and WezTerm sessions can use `--graphics iterm`. Unsupported
+terminals, redirection and tmux without passthrough use text with TeX source.
+Use `--graphics text` for copyable equations or logs. Images depend on the
+terminal image cache and may disappear on reattach or eviction.
+
+[View the Kitty and tmux screenshot](docs/terminal.png)
+
 ## Local web app
 
 `make serve` builds and starts the facil.io web server at
@@ -35,7 +101,7 @@ press it again to restore the two-column layout.
 The editor highlights the executable Typst subset, runs `.typ` source, shows
 text results, checks finite claims in the Proof tab, and displays a downloadable PNG
 rendered by the C engine. No hosted Site or external service is involved.
-Browse the nine-program repository at `/examples.html`; each example opens in
+Browse the example catalog at `/examples.html`. Each example opens in
 the editor.
 The `/theorems.html` page opens with the complete browsable Mizar article index.
 It also shows the claims in OpenSet examples with finite-domain evidence or
@@ -86,11 +152,13 @@ Stop it with `docker compose down`. The image builds both C executables and
 the browser WebAssembly engine, including the font and runtime libraries needed
 for PNG output.
 
-The server exposes:
+The web app and agents share one facil.io listener.
 
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/health` | Check that the server is running. |
+| `POST /mcp` | Connect an agent using MCP over Streamable HTTP. |
+| `POST /api/harness` | Send an action (`check`, `upload`, `get`, `list`, `demo`, `ford`, `render`, `ask`). Use `source`, `id`, `markdown` or `prompt` for the corresponding input. Responses include `ok`. |
 | `GET /api/examples` | List the example repository. |
 | `GET /api/examples/{slug}` | Load one listed example's source. |
 | `POST /api/eval` | Evaluate `{ "source": "..." }` and return `{ok, output, ms}`. |
@@ -115,9 +183,61 @@ browser API and WebSocket accept `https://openset.piprocess.org` as an origin.
 The vendored facil.io single header is pinned to the commit recorded in
 `vendor/facil-io-commit.txt`, with its license alongside it.
 
-Run `make test-web` for HTTP, PNG, WebSocket, Pub/Sub, and browser-origin API
+Run `make test-web` for HTTP, MCP, PNG, WebSocket, Pub/Sub, and browser-origin API
 checks. This test uses `curl`, Node.js, and Python 3 in addition to the C
 build dependencies.
+
+### Connect an MCP client
+
+Start the app with `make serve` or `docker compose up --build -d`. The same
+facil.io process serves the editor and **`http://127.0.0.1:7980/mcp`**.
+The project configuration in [`.codex/config.toml`](.codex/config.toml) registers
+it as `openset` for Codex in this repository. Start a new Codex session here
+after the server is running. For other agents, select Streamable HTTP and
+enter the same URL. The endpoint accepts JSON-RPC over POST. Opening it with
+a browser GET returns HTTP 405.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `openset_examples` | `{}` or `{"slug":"deduction"}` | List the catalog or retrieve a runnable program. |
+| `openset_search_mizar` | `query` | Find up to 30 pinned Mizar entries by title, ID or statement. Try `Ford Fulkerson`. |
+| `openset_upload_proof` | `source` | Check a `#proof` program, save only successful proofs and return the full SHA-256 source ID, statements, steps and dependencies. |
+| `openset_get_proof` | `id` | Retrieve and recheck the exact program, including imported dependencies. |
+| `openset_list_proofs` | `{}` | Return the 50 most recently stored proof IDs and theorem names. |
+| `openset_eval` | `source` | Evaluate a finite OpenSet program and return its output. |
+| `openset_prove` | `source` | Check claims and deductions, including witnesses and counterexamples. |
+| `openset_render` | `source` | Return a PNG as an MCP image block. |
+| `openset_export_typst` | `source` | Return a checked deductive proof as Typst text. |
+
+For example, call `openset_eval` with the following arguments to get `{9, 16}`.
+
+```json
+{"source":"$ {x * x | x in [1, 2, 3, 4], x > 2} $"}
+```
+
+Send a complete program on each call. Bindings last for one run. Use ASCII
+operators such as `in` and keep the source within 32,768 UTF-8 bytes. Use slugs `symbolic`, `ford` and `maxflow` for symbolic programs.
+Fetch `network` and `forddefs` to inspect their definitions. Evaluation
+and proof checks have a five-second limit. The harness worker has a
+28-second wall limit including model and rendering subprocesses. Evaluation, proof and
+export results include text and `structuredContent` with `ok`, `output` and
+`ms`. Check `isError` for tool failures and read the returned diagnostic
+before retrying. For a proof example, pass the `source` from
+`openset_examples({"slug":"deduction"})` to `openset_prove`.
+
+The proof store uses the Compose `proofs` volume or the native
+`OPENSET_STATE_DIR` directory (default `./state`). The shared SQLite
+database has a 64 MiB limit with default page size. The server restricts
+programmatic SQLite queries to the public Mizar index. The local CLI
+retains read-only access to user-specified databases.
+
+Proof uploads and retrieval have no authentication. All clients with access
+can read shared proofs. Compose publishes the listener on loopback.
+If you forward the web app through a proxy, restrict access to `/mcp` and `/api/harness` to
+trusted clients. The evaluator can read SQLite databases visible to the
+server process.
+
+### Rendering
 
 The PNG is rendered inside the C executable with FreeType and libpng. It
 contains each source equation and its evaluated result. It is a focused

@@ -20,6 +20,25 @@ COPY src/ ./src/
 COPY web/DejaVuSerif.ttf ./web/
 RUN make wasm
 
+FROM debian:bookworm-slim AS typeset
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils
+WORKDIR /bin-tools
+ARG TARGETARCH
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) cpu=x86_64; pandoc_sha=b1b952cf00581713d9141f571b1855bc40fc766061ea97e51bba6f48efa0ddac; \
+             typst_sha=a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c ;; \
+      arm64) cpu=aarch64; pandoc_sha=715e5137b7594c243c4f5462ebae6d62d9d3f5bfa826f4ae833ade5e40a07052; \
+             typst_sha=5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee ;; \
+      *) exit 1 ;; \
+    esac; \
+    curl -fLsS --retry 3 -o pandoc.tar.gz "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-linux-${TARGETARCH}.tar.gz"; \
+    echo "$pandoc_sha  pandoc.tar.gz" | sha256sum -c -; \
+    tar -xzf pandoc.tar.gz --strip-components=2 pandoc-3.15/bin/pandoc; \
+    curl -fLsS --retry 3 -o typst.tar.xz "https://github.com/typst/typst/releases/download/v0.15.1/typst-${cpu}-unknown-linux-musl.tar.xz"; \
+    echo "$typst_sha  typst.tar.xz" | sha256sum -c -; \
+    tar -xJf typst.tar.xz --strip-components=1 "typst-${cpu}-unknown-linux-musl/typst"
+
 FROM debian:bookworm-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -37,7 +56,11 @@ COPY web/ ./web/
 COPY --from=wasm /app/web/settyp-wasm.js /app/web/settyp-wasm.wasm ./web/
 COPY examples/*.typ ./examples/
 COPY examples/catalog.json ./examples/
-COPY tools/model_bridge.py ./tools/
+COPY --from=typeset /bin-tools/pandoc /bin-tools/typst /usr/local/bin/
+COPY src/deduction.py src/mizar_bridge.py ./src/
+COPY tools/model_bridge.py tools/harness.py ./tools/
+COPY proofs/ ./proofs/
+RUN install -d -o 10001 -g 10001 /app/state
 USER 10001:10001
 EXPOSE 7980
 CMD ["./settyp-web", "0.0.0.0:7980"]

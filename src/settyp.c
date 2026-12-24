@@ -170,6 +170,8 @@ static Value sqlite_relation(Node *n,Binding *env){
   if(n->count!=2)die("sqlite expects database path and SELECT query");
   Value path=eval(n->items[0],env),query=eval(n->items[1],env);
   if(path.k!=V_STR||query.k!=V_STR)die("sqlite arguments must be strings");
+  if(getenv("OPENSET_WEB") && strcmp(path.s,"third_party/mizar/mml.sqlite"))
+    die("server SQLite access is limited to the public Mizar library");
   const char *sql=query.s;while(isspace((unsigned char)*sql))sql++;
   if(strncasecmp(sql,"select",6)&&strncasecmp(sql,"with",4))die("sqlite accepts SELECT or WITH queries only");
   sqlite3 *db=NULL;
@@ -565,6 +567,28 @@ static void run_line(char *line,Binding **env){char *s=trim(line);if(!*s||!strnc
   else {if(claim&&!truth(v)&&!prove_mode)die("assertion failed: %s",s);if(show&&!png_mode&&!prove_mode&&!typst_output){print_to(stdout,v);putchar('\n');}release(v);}
   free(theorem_name);free_node(ast);
 }
+#ifndef __EMSCRIPTEN__
+static void check_proof(FILE *f) {
+  char script[PATH_MAX];
+  ssize_t n = readlink("/proc/self/exe", script, sizeof(script)-1);
+  if(n < 0) die("cannot locate OpenSet");
+  script[n] = 0;
+  char *name = strrchr(script, '/');
+  if(!name || (size_t)(name-script)+sizeof("/src/deduction.py") > sizeof(script)) die("invalid OpenSet path");
+  strcpy(name, "/src/deduction.py");
+  // The first line has been consumed. Keep pipe input and files identical,
+  // including any buffered bytes after the marker.
+  char body[32769];
+  size_t used=fread(body,1,sizeof(body),f);
+  if(ferror(f) || used>32768 || memchr(body,0,used)) die("invalid or oversized proof");
+  FILE *copy=tmpfile();
+  if(!copy || fwrite(body,1,used,copy)!=used || fseek(copy,0,SEEK_SET) ||
+     dup2(fileno(copy),STDIN_FILENO)<0) die("cannot read proof");
+  execlp("python3","python3","-I",script,"--body",(char *)NULL);
+  die("cannot start OpenSet proof checker");
+}
+#endif
+
 int main(int argc,char **argv){const char *input=NULL,*output=NULL;
   if(argc==2)input=argv[1];else if(argc==3&&!strcmp(argv[1],"--prove")){prove_mode=true;input=argv[2];}
   else if(argc==4&&!strcmp(argv[1],"--png")){png_mode=true;input=argv[2];output=argv[3];}
@@ -578,7 +602,20 @@ int main(int argc,char **argv){const char *input=NULL,*output=NULL;
     typst_output=fdopen(fd,"w");if(!typst_output)die("cannot open %s",output);
     fputs("= OpenSet deductive proof\n\n",typst_output);
   }
-  char *line=NULL;size_t cap=0;ssize_t n;Binding *env=NULL;while((n=getline(&line,&cap,f))>=0){(void)n;run_line(line,&env);}free(line);if(f!=stdin)fclose(f);
+  char *line=NULL;size_t cap=0;Binding *env=NULL;
+#ifndef __EMSCRIPTEN__
+  if(!output){
+    if(getline(&line,&cap,f)>=0){
+      const char *start=line+strspn(line," \t");
+      if(!strncmp(start,"#proof",6) && !start[6+strspn(start+6," \t\r\n")]){
+        check_proof(f);
+      }
+      run_line(line,&env);
+    }
+  }
+#endif
+  while(getline(&line,&cap,f)>=0)run_line(line,&env);
+  free(line);if(f!=stdin)fclose(f);
   if(png_mode)render_png(output,rows,row_count);
   if(typst_output){
     if(!deductive_theorem_count)die("no deductive theorem to export");

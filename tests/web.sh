@@ -11,9 +11,10 @@ PY
 log=/tmp/settyp-web-test-$$.log
 png=/tmp/settyp-web-test-$$.png
 json=/tmp/settyp-web-test-$$.json
-env -u OPENSET_MODEL_URL -u OPENSET_MODEL_NAME -u OPENSET_MODEL_ACCESS_TOKEN ./settyp-web "127.0.0.1:$port" >"$log" 2>&1 &
+state=$(mktemp -d)
+OPENSET_STATE_DIR="$state" env -u OPENSET_MODEL_URL -u OPENSET_MODEL_NAME -u OPENSET_MODEL_ACCESS_TOKEN ./settyp-web "127.0.0.1:$port" >"$log" 2>&1 &
 server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; rm -f "$log" "$png" "$json"' EXIT
+trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; rm -f "$log" "$png" "$json"; rm -rf "$state"' EXIT
 ready=0
 for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   if curl -fsS "http://127.0.0.1:$port/api/health" >"$json" 2>/dev/null; then ready=1; break; fi
@@ -22,6 +23,8 @@ done
 if [ "$ready" -ne 1 ]; then cat "$log" >&2; exit 1; fi
 grep -q '"server":"facil.io"' "$json"
 grep -q '"engine":"openset"' "$json"
+python3 ./tests/mcp_http.py "$port"
+python3 ./tests/harness_http.py "$port"
 curl -fsS "http://127.0.0.1:$port/" | grep -q '<title>openset</title>'
 if curl -fsS "http://127.0.0.1:$port/" | grep -Eq 'SETTYP|ARCADE|WRITE A SET|FINITE DOMAINS|EDITOR_|OUTPUT_'; then
   echo 'old branding remains on editor page' >&2
@@ -43,7 +46,7 @@ curl -fsS "http://127.0.0.1:$port/api/agents/model/status" >"$json"
 grep -q '"enabled":false' "$json"
 curl -fsS "http://127.0.0.1:$port/manifest.json" >"$json"
 grep -q '"display": "standalone"' "$json"
-curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v12'
+curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v14'
 curl -fsS "http://127.0.0.1:$port/mizar-highlight.js" | grep -q 'highlightMizar'
 curl -fsS "http://127.0.0.1:$port/settyp-wasm.wasm" >"$png"
 test "$(od -An -tx1 -N4 "$png" | tr -d ' \n')" = '0061736d'
@@ -69,8 +72,8 @@ SETTYP_CATALOG="$json" python3 - <<'PY'
 import json, os
 with open(os.environ["SETTYP_CATALOG"]) as f:
     catalog = json.load(f)
-assert len(catalog) == 9
-assert {item["slug"] for item in catalog} == {"sets", "proofs", "deduction", "mizar", "lists", "algebra", "logic", "joins", "relational"}
+assert len(catalog) == 12
+assert {item["slug"] for item in catalog} == {"sets", "proofs", "symbolic", "maxflow", "ford", "deduction", "mizar", "lists", "algebra", "logic", "joins", "relational"}
 PY
 curl -fsS "http://127.0.0.1:$port/api/examples/relational" | grep -q 'cartographers'
 curl -fsS "http://127.0.0.1:$port/api/library/stats" >"$json"
@@ -110,7 +113,7 @@ import json, os
 with open(os.environ['SETTYP_MIZAR_JSON']) as f: results = json.load(f)
 assert len(results) == 1 and results[0]['id'] == 'XBOOLE_1:1'
 PY
-for name in sets proofs deduction mizar lists algebra logic joins relational; do
+for name in sets proofs symbolic maxflow ford deduction mizar lists algebra logic joins relational; do
   curl -fsS "http://127.0.0.1:$port/api/examples/$name" | grep -q '^#'
 done
 curl -fsS -X POST "http://127.0.0.1:$port/api/eval" -H 'content-type: application/json' \

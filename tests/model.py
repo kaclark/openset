@@ -25,6 +25,9 @@ class Provider(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.calls.append((self.path, body, self.headers.get("Authorization")))
         source = '#let say = $ "A model proposed this." $\n#let reason = $ "The finite check can validate it." $\n#theorem one = $ 1 = 1 $\n#eval $ say $\n#eval $ reason $'
+        if "inline LaTeX" in body["messages"][0]["content"]:
+            formula = "False" if body["messages"][-1]["content"] == "wrong" else "x == x"
+            source = f"Claim about $x$.\n\n\x60\x60\x60openset\n#proof\n#theorem claim(x:V) = $ {formula} $\nauto\nqed\n\x60\x60\x60"
         response = {"message": {"content": source}} if self.path == "/ollama" else {"choices": [{"message": {"content": source}}]}
         data = json.dumps(response).encode()
         self.send_response(200)
@@ -52,6 +55,8 @@ def main():
     env.update(OPENSET_MODEL_URL=f"http://127.0.0.1:{provider.server_port}/openai",
                OPENSET_MODEL_NAME="fake-model", OPENSET_MODEL_API_KEY="fake-key",
                OPENSET_MODEL_ACCESS_TOKEN="test-access")
+    state = tempfile.TemporaryDirectory()
+    env["OPENSET_STATE_DIR"] = state.name
     server = subprocess.Popen(["./settyp-web", f"127.0.0.1:{web_port}"], env=env,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -81,11 +86,19 @@ def main():
             bridge = subprocess.run(["python3", "tools/model_bridge.py", file.name], env=env,
                                     text=True, capture_output=True, check=True)
         assert json.loads(bridge.stdout)["ok"] and Provider.calls[-1][0] == "/ollama"
+        opts = dict(action="ask", token="test-access", graphics=False)
+        wrong = request(f"{base}/api/harness", dict(**opts, prompt="wrong"))
+        assert wrong["check"]["verdict"] == "FAILED", wrong
+        good = request(f"{base}/api/harness", dict(**opts, prompt="retry", session=wrong["session"]))
+        assert good["check"]["verdict"] == "PROVED" and good["session"] == wrong["session"]
+        assert any("FAILED" in msg["content"] for msg in Provider.calls[-1][1]["messages"])
+        assert not request(f"{base}/api/harness", {"action":"list"})["proofs"]
         print("model connector tests passed")
     finally:
         server.terminate()
         server.wait(timeout=5)
         provider.shutdown()
+        state.cleanup()
 
 
 if __name__ == "__main__":

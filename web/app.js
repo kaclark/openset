@@ -127,7 +127,7 @@ async function loadExample(name) {
     status('');
     preview.hidden = true;
     previewEmpty.hidden = false;
-    previewEmpty.textContent = 'Run the program to render a PNG.';
+    previewEmpty.textContent = isProof(source.value) ? 'Run to check deductions on the server.' : 'Run the program to render a PNG.';
     download.classList.add('disabled');
     exportTypst.classList.add('disabled');
     output.textContent = 'Press RUN to execute the source.';
@@ -162,9 +162,18 @@ function showProof(text) {
     if (index) proofOutput.append(document.createTextNode('\n'));
     const span = document.createElement('span');
     span.textContent = line;
-    if (/^(THEOREM|ASSERTION|STEP|CITATION)\b/.test(line)) span.className = 'proof-heading';
+    const reference = line.match(/^  via MIZAR:([A-Z0-9_]+:[1-9][0-9]*)$/);
+    if (reference) {
+      const link = document.createElement('a');
+      link.textContent = line.trim();
+      link.href = '/theorems.html?theorem=' + encodeURIComponent(reference[1]);
+      link.target = '_blank';
+      link.rel = 'noopener';
+      span.replaceChildren('  ', link);
+    }
+    if (/^(THEOREM|LEMMA|ASSERTION|STEP|CITATION)\b/.test(line)) span.className = 'proof-heading';
     else if (/^VERDICT (VERIFIED|PROVED)$|^\s*witness:/.test(line)) span.className = 'proof-verified';
-    else if (/^VERDICT EXTERNAL$/.test(line)) span.className = 'proof-external';
+    else if (/^VERDICT (INHERITED|EXTERNAL)$/.test(line)) span.className = 'proof-external';
     else if (/^VERDICT FAILED$|^\s*counterexample:/.test(line)) span.className = 'proof-failed';
     else if (/^CLAIM\b/.test(line)) span.className = 'proof-claim';
     proofOutput.append(span);
@@ -261,14 +270,24 @@ function finishRun(result) {
   output.classList.toggle('error', !result.ok);
   status(result.ok ? 'RUN COMPLETE' : 'RUN FAILED', result.ok ? 'success' : 'error');
   $('elapsed').textContent = Number.isFinite(result.ms) ? `${result.ms} ms` : '—';
+  if (isProof(activeProgram)) {
+    showProof(resultText);
+    proofOutput.classList.toggle('error', !result.ok);
+    $('proofTab').classList.toggle('failed', !result.ok);
+    previewEmpty.textContent = 'See the Proof tab for checked deductions.';
+    setTab('proof');
+    return;
+  }
   if (/(^|\n)#step |(^|\n)#theorem [^\n]*\$[^\n]*\$ by /m.test(activeProgram)) setTab('proof');
   if (result.ok) { renderImage(activeProgram, runVersion); renderTypst(activeProgram, runVersion); }
   renderProof(activeProgram, runVersion);
 }
 
+const isProof = program => /^[ \t]*#proof[ \t]*(?:\r?\n|$)/.test(program);
+
 async function runHttp(program) {
   try {
-    const response = await fetch('/api/eval', {
+    const response = await fetch(isProof(program) ? '/api/prove' : '/api/eval', {
       method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source: program})
     });
     finishRun(await response.json());
@@ -293,6 +312,7 @@ async function run() {
   previewEmpty.textContent = 'Rendering after evaluation…';
   download.classList.add('disabled');
   exportTypst.classList.add('disabled');
+  if (isProof(program)) return runHttp(program);
   if (await wasmProbe) {
     try { finishRun(await engineCall('eval', program)); return; }
     catch { wasmReady = false; connect(); }

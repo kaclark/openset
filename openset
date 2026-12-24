@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Thin terminal client for OpenSet. Rendering, proofs and chat run on the server."""
+import argparse
+import base64
+import json
+import math
+import os
+from pathlib import Path
+import secrets
+import shutil
+import struct
+import subprocess
+import sys
+from urllib.request import Request, urlopen
+
+ESC = "\033"
+# Leading rows of Kitty's rowcolumn-diacritics table. Printing placeholders as
+# regular terminal cells lets tmux store them in history and redraw split panes.
+RANGES = """305 30d-30e 310 312 33d-33f 346 34a-34c 350-352 357 35b 363-36f
+483-487 592-595 597-599 59c-5a1 5a8-5a9 5ab-5ac 5af 5c4 610-617 657-65b
+65d-65e 6d6-6dc 6df-6e2 6e4 6e7-6e8 6eb-6ec 730 732-733 735-736 73a 73d
+73f-741 743 745 747 749-74a 7eb-7f1 7f3 816-819 81b-823 825-827 829-82d
+951 953-954 f82-f83 f86-f87 135d-135f 17dd 193a 1a17 1a75-1a7c 1b6b
+1b6d-1b73 1cd0-1cd2 1cda-1cdb 1ce0 1dc0-1dc1 1dc3-1dc9 1dcb-1dcc 1dd1-1de6"""
+MARKS = [chr(n) for group in RANGES.split() for pair in [group.split("-")]
+         for n in range(int(pair[0], 16), int(pair[-1], 16)+1)]
+
+
+def clean(text):
+    return "".join(ch for ch in str(text) if ch.isprintable() or ch in "\n\t")
+
+
+def protocol(mode):
+    if mode == "auto":
+        if not sys.stdout.isatty():
+            return "text"
+        term = os.getenv("TERM_PROGRAM", "")
+        if os.getenv("KITTY_WINDOW_ID") or os.getenv("TERM") == "xterm-kitty" or term == "ghostty":
+            mode = "kitty"
+        elif term in ("iTerm.app", "WezTerm"):
+            mode = "iterm"
+        else:
+            return "text"
+    if mode != "text" and os.getenv("TMUX"):
+        try:
+            passthrough = subprocess.check_output(["tmux", "show-options", "-Apv", "allow-passthrough"],
+                                                  text=True, stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            passthrough = "off"
+        if mode != "kitty" or passthrough not in ("on", "all"):
+            print("Using text. Kitty graphics in tmux need 'tmux set -p allow-passthrough on'.", file=sys.stderr)
+            return "text"
+    return mode
+
+
+def draw(data, mode, columns):
+    raw = base64.b64decode(data, validate=True)
+    if not raw.startswith(b"\x89PNG\r\n\x1a\n") or len(raw) < 24:
+        return False
+    width, height = struct.unpack(">II", raw[16:24])
+    if not width or not height:
+        return False
+    if mode == "iterm":
+        print(f"{ESC}]1337;File=inline=1;width={columns};preserveAspectRatio=1:{data}\a")
+        return True
+    aspect = 0.5
+    try:
+        import fcntl
+        import termios
+        r, c, px, py = struct.unpack("4H", fcntl.ioctl(sys.stdout, termios.TIOCGWINSZ, bytes(8)))
+        if min(r, c, px, py):
+            aspect = px * r / (py * c)
+    except (ImportError, OSError):
+        pass
+    rows = math.ceil(columns * aspect * height / width)
+    if rows > len(MARKS) or columns > len(MARKS):
+        return False
+    image_id = secrets.randbelow(0xffff00) + 256
+    for i in range(0, len(data), 3000):
+        first = f"a=T,U=1,i={image_id},f=100,c={columns},r={rows}," if i == 0 else ""
+        packet = f"{ESC}_G{first}q=2,m={int(i+3000 < len(data))};{data[i:i+3000]}{ESC}\\"
+        if os.getenv("TMUX"):
+            packet = ESC + "Ptmux;" + packet.replace(ESC, ESC + ESC) + ESC + "\\"
+        sys.stdout.write(packet)
+    color = f"{ESC}[38;2;{image_id>>16};{image_id>>8 & 255};{image_id & 255}m"
+    for row in range(rows):
+        cells = "".join("\U0010eeee" + MARKS[row] + col for col in MARKS[:columns])
+        print(color + cells + ESC + "[0m")
+    return True
+
+
+def report(check):
+    print(clean(f'OpenSet  {check["verdict"]}  ' + ", ".join(check.get("theorems", []))))
+    if check.get("imports"):
+        print("Mizar   ", clean(", ".join(check["imports"])))
+    if check.get("error"):
+        print(clean(check["error"]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default=os.getenv("OPENSET_URL", "http://127.0.0.1:7980"))
+    parser.add_argument("--graphics", choices=["auto", "kitty", "iterm", "text"], default="auto")
+    group = parser.add_mutually_exclusive_group()
+    for flag in ("demo", "ford", "list"):
+        group.add_argument("--" + flag, action="store_true")
+    for flag in ("check", "upload", "get", "render", "ask"):
+        group.add_argument("--" + flag, metavar={"get": "ID", "ask": "QUESTION"}.get(flag, "FILE"))
+    args = parser.parse_args()
+    mode = protocol(args.graphics)
+    session = None
+
+    def turn(action, value=""):
+        nonlocal session
+        columns = max(1, min(shutil.get_terminal_size().columns - 1, 106))
+        body = dict(action=action, graphics=mode != "text", columns=columns)
+        if action in ("render", "check", "upload"):
+            body["markdown" if action == "render" else "source"] = (
+                sys.stdin.read(32769) if value == "-" else Path(value).expanduser().read_text())
+        elif action == "get":
+            body["id"] = value
+        elif action == "ask":
+            body.update(prompt=value, token=os.getenv("OPENSET_MODEL_ACCESS_TOKEN"), session=session)
+        req = Request(args.url.rstrip("/") + "/api/harness", json.dumps(body).encode(),
+                      {"Content-Type": "application/json"})
+        with urlopen(req, timeout=32) as response:
+            result = json.load(response)
+        if not result.get("ok"):
+            raise ValueError(result.get("error", "OpenSet request failed"))
+        session = result.get("session", session)
+        if "warning" in result:
+            print(clean(result["warning"]), file=sys.stderr)
+        if "markdown" in result:
+            if mode == "text" or not result.get("png") or not draw(result["png"], mode, columns):
+                print(clean(result["markdown"]))
+        if "source" in result:
+            print(clean(result["source"]))
+        if action == "list":
+            for row in result["proofs"]:
+                print(clean(row["id"] + "  " + ", ".join(row["theorems"])))
+        if "verdict" in result:
+            report(result)
+            if action == "upload":
+                print(clean(result["id"]))
+        if "check" in result:
+            report(result["check"])
+
+    for key, value in vars(args).items():
+        if key not in ("url", "graphics") and value:
+            return turn(key, value)
+    if not sys.stdin.isatty():
+        return turn("render", "-")
+    print("OpenSet   /demo  /ford  /list  /get ID  /check FILE  /upload FILE  /render FILE  /quit")
+    print("Type a question for the configured model. Use /new to start another conversation.")
+    while True:
+        try:
+            line = input("openset> ").strip()
+            if line == "/quit":
+                return
+            if line == "/new":
+                session = None
+            elif line.startswith("/"):
+                command, _, value = line[1:].partition(" ")
+                turn(command, value.strip())
+            elif line:
+                turn("ask", line)
+        except (ValueError, OSError) as error:
+            print(clean(error), file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError) as error:
+        sys.exit(clean(error))
+    except (EOFError, KeyboardInterrupt):
+        print()

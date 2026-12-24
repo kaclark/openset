@@ -1,7 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
-#define FIO_HTTP
-#define FIO_FIOBJ
-#include "fio-stl.h"
+#define FIO_EXTERN_COMPLETE
+#include "web.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -18,11 +17,8 @@
 #include <unistd.h>
 #include "sqlite_abi.h"
 
-enum { SOURCE_LIMIT = 32768, REQUEST_LIMIT = SOURCE_LIMIT * 6 + 1024,
-       OUTPUT_LIMIT = 1048576, IMAGE_LIMIT = 8 * 1048576, RUN_TIMEOUT_MS = 5000 };
+enum { OUTPUT_LIMIT = 1048576, IMAGE_LIMIT = 8 * 1048576, RUN_TIMEOUT_MS = 5000 };
 static fio_io_async_s request_queue;
-
-typedef struct { int ok; char *text; size_t len; unsigned char *image; size_t image_len; long ms; } RunResult;
 
 static long now_ms(void) {
   struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -32,7 +28,7 @@ static void write_all(int fd, const char *data, size_t len) {
   while (len) { ssize_t n = write(fd, data, len); if (n < 0 && errno == EINTR) continue;
     if (n <= 0) return; data += n; len -= (size_t)n; }
 }
-static char *read_file(const char *path, size_t limit, size_t *len) {
+char *read_file(const char *path, size_t limit, size_t *len) {
   FILE *f = fopen(path, "rb"); if (!f) return NULL;
   if (fseek(f, 0, SEEK_END)) { fclose(f); return NULL; }
   long size = ftell(f); if (size < 0 || (size_t)size > limit) { fclose(f); return NULL; }
@@ -40,7 +36,11 @@ static char *read_file(const char *path, size_t limit, size_t *len) {
   if (fread(data, 1, (size_t)size, f) != (size_t)size) { free(data); fclose(f); return NULL; }
   fclose(f); data[size] = 0; *len = (size_t)size; return data;
 }
-static RunResult run_engine(const char *source, size_t source_len, bool image, bool prove, bool typst, bool model) {
+RunResult run_engine(const char *source, size_t source_len, RunMode mode) {
+  bool image = mode == RUN_RENDER, typst = mode == RUN_EXPORT, model = mode == RUN_MODEL;
+  bool harness = mode == RUN_HARNESS;
+  const size_t limit = harness ? IMAGE_LIMIT : OUTPUT_LIMIT;
+  const long timeout = harness ? 28000 : model ? 22000 : RUN_TIMEOUT_MS;
   RunResult result = {0}; long start = now_ms();
   char source_path[] = "/tmp/settyp-web-source-XXXXXX";
   char image_path[] = "/tmp/settyp-web-image-XXXXXX";
@@ -53,39 +53,47 @@ static RunResult run_engine(const char *source, size_t source_len, bool image, b
     result.text = strdup("Cannot create process pipe"); return result; }
   pid_t pid = fork();
   if (pid == 0) {
+    if (setpgid(0, 0)) _exit(127);
     close(pipefd[0]); dup2(pipefd[1], STDOUT_FILENO); dup2(pipefd[1], STDERR_FILENO); close(pipefd[1]);
     struct rlimit cpu = {.rlim_cur = 4, .rlim_max = 4}; setrlimit(RLIMIT_CPU, &cpu);
     struct rlimit memory = {.rlim_cur = 384 * 1048576, .rlim_max = 384 * 1048576}; setrlimit(RLIMIT_AS, &memory);
-    if (model) execlp("python3", "python3", "tools/model_bridge.py", source_path, (char *)NULL);
+    if (harness) execlp("python3", "python3", "-I", "tools/harness.py", source_path, (char *)NULL);
+    else if (model) execlp("python3", "python3", "tools/model_bridge.py", source_path, (char *)NULL);
     else if (image) execl("./settyp", "settyp", "--png", source_path, image_path, (char *)NULL);
     else if (typst) execl("./settyp", "settyp", "--export-typst", source_path, image_path, (char *)NULL);
-    else if (prove) execl("./settyp", "settyp", "--prove", source_path, (char *)NULL);
+    else if (mode == RUN_PROVE) execl("./settyp", "settyp", "--prove", source_path, (char *)NULL);
     else execl("./settyp", "settyp", source_path, (char *)NULL);
     _exit(127);
   }
   close(pipefd[1]);
   if (pid < 0) { close(pipefd[0]); unlink(source_path); if (image || typst) unlink(image_path);
     result.text = strdup("Cannot start openset"); return result; }
+  setpgid(pid, pid);
   fcntl(pipefd[0], F_SETFL, fcntl(pipefd[0], F_GETFL) | O_NONBLOCK);
-  char *buffer = malloc(OUTPUT_LIMIT + 1); if (!buffer) { kill(pid, SIGKILL); waitpid(pid, NULL, 0); exit(1); }
+  char *buffer = malloc(limit + 1); if (!buffer) { kill(-pid, SIGKILL); waitpid(pid, NULL, 0); exit(1); }
   size_t used = 0; bool done = false, eof = false, timed_out = false, too_large = false; int status = 0;
   while (!done || !eof) {
     struct pollfd pfd = {.fd = pipefd[0], .events = POLLIN | POLLHUP};
     poll(&pfd, 1, 50);
-    for (;;) { ssize_t n = read(pipefd[0], buffer + used, OUTPUT_LIMIT - used);
-      if (n > 0) { used += (size_t)n; if (used == OUTPUT_LIMIT) { too_large = true; kill(pid, SIGKILL); break; } }
+    for (;;) { ssize_t n = read(pipefd[0], buffer + used, limit - used);
+      if (n > 0) { used += (size_t)n; if (used == limit) { too_large = true; kill(-pid, SIGKILL); break; } }
       else if (n == 0) { eof = true; break; }
       else if (errno == EAGAIN || errno == EWOULDBLOCK) break;
       else if (errno != EINTR) { eof = true; break; }
     }
     if (!done && waitpid(pid, &status, WNOHANG) == pid) done = true;
-    if (!done && now_ms() - start > (model ? 22000 : RUN_TIMEOUT_MS)) { timed_out = true; kill(pid, SIGKILL); waitpid(pid, &status, 0); done = true; }
+    if (now_ms() - start > timeout && (!done || !eof)) {
+      timed_out = true;
+      kill(-pid, SIGKILL);
+      if (!done) waitpid(pid, &status, 0);
+      break;
+    }
     if (too_large && !done) { waitpid(pid, &status, 0); done = true; }
   }
   close(pipefd[0]); unlink(source_path); buffer[used] = 0;
   result.ms = now_ms() - start;
-  if (timed_out) { free(buffer); buffer = strdup(model ? "Model exceeded the 22 second limit" : "Run exceeded the 5 second limit"); used = strlen(buffer); }
-  else if (too_large) { free(buffer); buffer = strdup("Output exceeded the 1 MB limit"); used = strlen(buffer); }
+  if (timed_out) { free(buffer); buffer = strdup(harness ? "Harness timed out" : model ? "Model exceeded the 22 second limit" : "Run exceeded the 5 second limit"); used = strlen(buffer); }
+  else if (too_large) { free(buffer); buffer = strdup(harness ? "Output exceeded 8 MB" : "Output exceeded the 1 MB limit"); used = strlen(buffer); }
   result.ok = !timed_out && !too_large && WIFEXITED(status) && WEXITSTATUS(status) == 0;
   if (image && result.ok) {
     result.image = (unsigned char *)read_file(image_path, IMAGE_LIMIT, &result.image_len);
@@ -100,7 +108,7 @@ static RunResult run_engine(const char *source, size_t source_len, bool image, b
   result.text = buffer; result.len = used;
   return result;
 }
-static void result_free(RunResult *r) { free(r->text); free(r->image); }
+void result_free(RunResult *r) { free(r->text); free(r->image); }
 static int path_is(fio_http_s *h, const char *path) {
   fio_str_info_s p = fio_http_path(h); size_t n = strlen(path);
   return p.len == n && !memcmp(p.buf, path, n);
@@ -129,30 +137,50 @@ static void send_text(fio_http_s *h, int status, const char *type, char *data, s
   fio_http_status_set(h, (size_t)status); content_type(h, type);
   fio_http_write(h, .buf = data, .len = len, .dealloc = free, .finish = 1);
 }
-static char *json_result(int ok, const char *output, size_t output_len, long ms, size_t *len) {
+FIOBJ result_object(int ok, const char *output, size_t output_len, long ms) {
   FIOBJ obj = fiobj_hash_new();
   fiobj_hash_set2(obj, "ok", 2, ok ? fiobj_true() : fiobj_false());
-  fiobj_hash_set2(obj, "output", 6, fiobj_str_new_cstr(output ? output : "", output ? output_len : 0));
+  FIOBJ text = fiobj_str_new_cstr(output ? output : "", output ? output_len : 0);
+  /* A lexer diagnostic can quote only the first byte of a Unicode operator.
+     Replace broken bytes before facil.io encodes them as non-JSON hex escapes. */
+  fio_str_info_s bytes = fiobj_str_info(text);
+  if (!fio_string_utf8_valid(bytes)) {
+    for (size_t i = 0; i < bytes.len;) {
+      size_t width = fio_utf8_char_len_bounded(bytes.buf + i, bytes.len - i);
+      if (width) i += width;
+      else bytes.buf[i++] = '?';
+    }
+  }
+  fiobj_hash_set2(obj, "output", 6, text);
   fiobj_hash_set2(obj, "ms", 2, fiobj_num_new(ms));
+  return obj;
+}
+static char *json_result(int ok, const char *output, size_t output_len, long ms, size_t *len) {
+  FIOBJ obj = result_object(ok, output, output_len, ms);
   FIOBJ json = fiobj2json(FIOBJ_INVALID, obj, 0);
   fio_str_info_s info = fiobj_str_info(json);
   char *data = malloc(info.len + 1); if (!data) exit(1);
   memcpy(data, info.buf, info.len); data[info.len] = 0; *len = info.len;
   fiobj_free(json); fiobj_free(obj); return data;
 }
+fio_str_info_s source_field(FIOBJ obj) {
+  FIOBJ field = fiobj_hash_get2(obj, "source", 6);
+  if (!FIOBJ_TYPE_IS(field, FIOBJ_T_STRING)) return (fio_str_info_s){0};
+  fio_str_info_s value = fiobj_str_info(field);
+  if (!value.len || value.len > SOURCE_LIMIT || memchr(value.buf, 0, value.len)) return (fio_str_info_s){0};
+  return value;
+}
 static char *source_from_json(const char *data, size_t len, size_t *source_len, bool *prove) {
   if (!data || !len || len > REQUEST_LIMIT) return NULL;
   FIOBJ obj = fiobj_json_parse2((char *)data, len, NULL);
   if (FIOBJ_IS_INVALID(obj) || !FIOBJ_TYPE_IS(obj, FIOBJ_T_HASH)) { fiobj_free(obj); return NULL; }
-  FIOBJ field = fiobj_hash_get2(obj, "source", 6);
-  if (!FIOBJ_TYPE_IS(field, FIOBJ_T_STRING)) { fiobj_free(obj); return NULL; }
+  fio_str_info_s value = source_field(obj);
+  if (!value.len) { fiobj_free(obj); return NULL; }
   if (prove) {
     FIOBJ mode = fiobj_hash_get2(obj, "mode", 4);
-    fio_str_info_s value = FIOBJ_TYPE_IS(mode, FIOBJ_T_STRING) ? fiobj_str_info(mode) : (fio_str_info_s){0};
-    *prove = value.len == 5 && !memcmp(value.buf, "prove", 5);
+    fio_str_info_s name = FIOBJ_TYPE_IS(mode, FIOBJ_T_STRING) ? fiobj_str_info(mode) : (fio_str_info_s){0};
+    *prove = name.len == 5 && !memcmp(name.buf, "prove", 5);
   }
-  fio_str_info_s value = fiobj_str_info(field);
-  if (!value.len || value.len > SOURCE_LIMIT || memchr(value.buf, 0, value.len)) { fiobj_free(obj); return NULL; }
   char *source = malloc(value.len + 1); if (!source) exit(1);
   memcpy(source, value.buf, value.len); source[value.len] = 0; *source_len = value.len;
   fiobj_free(obj); return source;
@@ -171,13 +199,13 @@ static sqlite3 *library_open(void) {
   }
   return db;
 }
-static void obj_string(FIOBJ obj, const char *key, const char *value) {
+void obj_string(FIOBJ obj, const char *key, const char *value) {
   fiobj_hash_set2(obj, key, strlen(key), fiobj_str_new_cstr(value ? value : "", value ? strlen(value) : 0));
 }
-static void obj_number(FIOBJ obj, const char *key, long long value) {
+void obj_number(FIOBJ obj, const char *key, long long value) {
   fiobj_hash_set2(obj, key, strlen(key), fiobj_num_new(value));
 }
-static void send_object(fio_http_s *h, int status, FIOBJ obj) {
+void send_object(fio_http_s *h, int status, FIOBJ obj) {
   FIOBJ json = fiobj2json(FIOBJ_INVALID, obj, 0);
   fio_str_info_s info = fiobj_str_info(json);
   char *body = malloc(info.len + 1); if (!body) exit(1);
@@ -241,6 +269,39 @@ static void library_detail(fio_http_s *h, sqlite3 *db, const char *id) {
   sqlite3_finalize(stmt);
   send_object(h, 200, obj);
 }
+static FIOBJ library_matches(sqlite3 *db, fio_str_info_s query) {
+  if (!query.len || query.len > 120 || memchr(query.buf, 0, query.len)) return FIOBJ_INVALID;
+  char term[121]; memcpy(term, query.buf, query.len); term[query.len] = 0;
+  bool exact = valid_mizar_id(term);
+  char pattern[250]; size_t used = 0; if (!exact) pattern[used++] = '%';
+  for (size_t i = 0; i < query.len; ++i) {
+    if (!exact && (query.buf[i] == '%' || query.buf[i] == '_' || query.buf[i] == '\\')) pattern[used++] = '\\';
+    pattern[used++] = query.buf[i];
+  }
+  if (!exact) pattern[used++] = '%'; pattern[used] = 0;
+  /* Match titles with punctuation between names, e.g. Ford/Fulkerson. */
+  char title_pattern[250];
+  memcpy(title_pattern, pattern, used + 1);
+  for (size_t i = 0; i < used; ++i)
+    if (title_pattern[i] == '-' || title_pattern[i] == '/') title_pattern[i] = ' ';
+  sqlite3_stmt *stmt = NULL;
+  const char *sql = exact ?
+    "SELECT t.id,t.article,t.statement,t.line,a.title FROM theorems t JOIN articles a ON a.name=t.article WHERE t.id=?" :
+    "SELECT t.id,t.article,t.statement,t.line,a.title FROM theorems t JOIN articles a ON a.name=t.article WHERE t.id LIKE ? ESCAPE '\\' OR replace(replace(a.title,'/',' '),'-',' ') LIKE ? ESCAPE '\\' OR t.statement LIKE ? ESCAPE '\\' LIMIT 30";
+  if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQ_OK) return FIOBJ_INVALID;
+  for (int i = 1; i <= (exact ? 1 : 3); ++i) sqlite3_bind_text(stmt, i, i == 2 ? title_pattern : pattern, -1, NULL);
+  FIOBJ results = fiobj_array_new();
+  while (sqlite3_step(stmt) == SQ_ROW) fiobj_array_push(results, theorem_object(stmt));
+  sqlite3_finalize(stmt);
+  return results;
+}
+FIOBJ search_mizar(fio_str_info_s query) {
+  sqlite3 *db = library_open();
+  if (!db) return FIOBJ_INVALID;
+  FIOBJ results = library_matches(db, query);
+  sqlite3_close(db);
+  return results;
+}
 static void library_search(fio_http_s *h, sqlite3 *db) {
   size_t len = fio_http_body_length(h);
   if (len > 2048) { send_error(h, 413, "Search is too large"); return; }
@@ -250,23 +311,9 @@ static void library_search(fio_http_s *h, sqlite3 *db) {
   if (!FIOBJ_TYPE_IS(field, FIOBJ_T_STRING)) { fiobj_free(parsed); send_error(h, 400, "Expected JSON query string"); return; }
   fio_str_info_s query = fiobj_str_info(field);
   if (!query.len || query.len > 120 || memchr(query.buf, 0, query.len)) { fiobj_free(parsed); send_error(h, 400, "Search must contain 1 to 120 characters"); return; }
-  char term[121]; memcpy(term, query.buf, query.len); term[query.len] = 0;
-  bool exact = valid_mizar_id(term);
-  char pattern[250]; size_t used = 0; if (!exact) pattern[used++] = '%';
-  for (size_t i = 0; i < query.len; ++i) {
-    if (!exact && (query.buf[i] == '%' || query.buf[i] == '_' || query.buf[i] == '\\')) pattern[used++] = '\\';
-    pattern[used++] = query.buf[i];
-  }
-  if (!exact) pattern[used++] = '%'; pattern[used] = 0;
-  sqlite3_stmt *stmt = NULL;
-  const char *sql = exact ?
-    "SELECT t.id,t.article,t.statement,t.line,a.title FROM theorems t JOIN articles a ON a.name=t.article WHERE t.id=?" :
-    "SELECT t.id,t.article,t.statement,t.line,a.title FROM theorems t JOIN articles a ON a.name=t.article WHERE t.id LIKE ? ESCAPE '\\' OR a.title LIKE ? ESCAPE '\\' OR t.statement LIKE ? ESCAPE '\\' LIMIT 30";
-  if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQ_OK) { fiobj_free(parsed); send_error(h, 500, "Mizar search failed"); return; }
-  for (int i = 1; i <= (exact ? 1 : 3); ++i) sqlite3_bind_text(stmt, i, pattern, -1, NULL);
-  FIOBJ results = fiobj_array_new();
-  while (sqlite3_step(stmt) == SQ_ROW) fiobj_array_push(results, theorem_object(stmt));
-  sqlite3_finalize(stmt); fiobj_free(parsed);
+  FIOBJ results = library_matches(db, query);
+  fiobj_free(parsed);
+  if (!results) { send_error(h, 500, "Mizar search failed"); return; }
   send_object(h, 200, results);
 }
 static void library_browse(fio_http_s *h, sqlite3 *db) {
@@ -346,12 +393,45 @@ static void library_source(fio_http_s *h, const char *article) {
   if (!body) { send_error(h, 404, "Mizar source not found"); return; }
   send_text(h, 200, "text/plain; charset=utf-8", body, len);
 }
-static void publish_activity(void) {
+void publish_activity(void) {
   static char message[] = "{\"type\":\"activity\",\"message\":\"A run finished\"}";
   fio_pubsub_publish(.channel = FIO_BUF_INFO1("runs"), .message = FIO_BUF_INFO2(message, sizeof(message) - 1));
 }
+const char *example_file(fio_str_info_s slug) {
+  static const struct { const char *slug; const char *file; } examples[] = {
+    {"sets", "examples/sets.typ"}, {"proofs", "examples/proofs.typ"},
+    {"deduction", "examples/deduction.typ"}, {"mizar", "examples/mizar.typ"},
+    {"lists", "examples/lists.typ"}, {"algebra", "examples/algebra.typ"},
+    {"logic", "examples/logic.typ"}, {"joins", "examples/joins.typ"},
+    {"relational", "examples/relational.typ"},
+    {"maxflow", "proofs/max-flow-min-cut.typ"}, {"symbolic", "proofs/sets.typ"},
+    {"network", "proofs/network.typ"}, {"forddefs", "proofs/ford.typ"},
+    {"ford", "proofs/ford-fulkerson.typ"},
+  };
+  for (size_t i = 0; i < sizeof(examples) / sizeof(examples[0]); ++i)
+    if (slug.len == strlen(examples[i].slug) && !memcmp(slug.buf, examples[i].slug, slug.len))
+      return examples[i].file;
+  return NULL;
+}
 static void on_http(fio_http_s *h) {
   fio_str_info_s request_path = fio_http_path(h);
+  if (path_is(h, "/mcp")) {
+    if (!origin_allowed(h)) { send_error(h, 403, "Origin is not allowed"); return; }
+    mcp_handle(h); return;
+  }
+  if (fio_http_method_is_post(h) && path_is(h, "/api/harness")) {
+    if (!origin_allowed(h)) { send_error(h, 403, "Origin is not allowed"); return; }
+    size_t len = fio_http_body_length(h);
+    if (!len || len > REQUEST_LIMIT) { send_error(h, 413, "Invalid harness request size"); return; }
+    fio_http_body_seek(h, 0);
+    fio_str_info_s body = fio_http_body_read(h, len);
+    RunResult run = run_engine(body.buf, body.len, RUN_HARNESS);
+    if (!run.ok) { result_free(&run); send_error(h, 502, "Harness failed or exceeded its limits"); return; }
+    send_text(h, 200, "application/json; charset=utf-8", run.text, run.len);
+    run.text = NULL;
+    result_free(&run);
+    return;
+  }
   if (fio_http_method_is_get(h) && path_is(h, "/api/agents/model/status")) {
     const char *url = getenv("OPENSET_MODEL_URL"), *name = getenv("OPENSET_MODEL_NAME"), *token = getenv("OPENSET_MODEL_ACCESS_TOKEN");
     bool enabled = url && *url && name && *name && token && *token;
@@ -367,7 +447,7 @@ static void on_http(fio_http_s *h) {
     size_t len = fio_http_body_length(h);
     if (!len || len > 12288) { send_error(h, 413, "Model request is too large"); return; }
     fio_http_body_seek(h, 0); fio_str_info_s body = fio_http_body_read(h, len);
-    RunResult result = run_engine(body.buf, body.len, false, false, false, true);
+    RunResult result = run_engine(body.buf, body.len, RUN_MODEL);
     if (!result.ok) { result_free(&result); send_error(h, 502, "Model bridge failed or timed out"); return; }
     char *json = result.text; result.text = NULL;
     send_text(h, 200, "application/json; charset=utf-8", json, result.len);
@@ -404,38 +484,28 @@ static void on_http(fio_http_s *h) {
     if (!body) { send_error(h, 500, "Example catalog unavailable"); return; }
     send_text(h, 200, "application/json; charset=utf-8", body, len); return;
   }
-  static const struct { const char *path; const char *file; } examples[] = {
-    {"/api/examples/sets", "examples/sets.typ"},
-    {"/api/examples/proofs", "examples/proofs.typ"},
-    {"/api/examples/deduction", "examples/deduction.typ"},
-    {"/api/examples/mizar", "examples/mizar.typ"},
-    {"/api/examples/lists", "examples/lists.typ"},
-    {"/api/examples/algebra", "examples/algebra.typ"},
-    {"/api/examples/logic", "examples/logic.typ"},
-    {"/api/examples/joins", "examples/joins.typ"},
-    {"/api/examples/relational", "examples/relational.typ"},
-  };
-  for (size_t i = 0; fio_http_method_is_get(h) && i < sizeof(examples) / sizeof(examples[0]); ++i) {
-    if (!path_is(h, examples[i].path)) continue;
-    const char *file = examples[i].file;
+  if (fio_http_method_is_get(h) && request_path.len > 14 && !memcmp(request_path.buf, "/api/examples/", 14)) {
+    const char *file = example_file(FIO_STR_INFO2(request_path.buf + 14, request_path.len - 14));
+    if (!file) { send_error(h, 404, "Example not found"); return; }
     size_t len = 0; char *body = read_file(file, SOURCE_LIMIT, &len);
     if (!body) { send_error(h, 500, "Example unavailable"); return; }
     send_text(h, 200, "text/plain; charset=utf-8", body, len); return;
   }
   if (fio_http_method_is_post(h) && (path_is(h, "/api/eval") || path_is(h, "/api/render") || path_is(h, "/api/prove") || path_is(h, "/api/export-typst"))) {
     if (!origin_allowed(h)) { send_error(h, 403, "Origin is not allowed"); return; }
-    bool image = path_is(h, "/api/render"), prove = path_is(h, "/api/prove"), typst = path_is(h, "/api/export-typst");
+    RunMode mode = path_is(h, "/api/render") ? RUN_RENDER : path_is(h, "/api/prove") ? RUN_PROVE :
+                   path_is(h, "/api/export-typst") ? RUN_EXPORT : RUN_EVAL;
     size_t body_len = fio_http_body_length(h);
     if (body_len > REQUEST_LIMIT) { send_error(h, 413, "Source is too large"); return; }
     fio_http_body_seek(h, 0); fio_str_info_s body = fio_http_body_read(h, body_len);
     size_t source_len = 0; char *source = source_from_json(body.buf, body.len, &source_len, NULL);
     if (!source) { send_error(h, 400, "Expected JSON object with a nonempty source string"); return; }
-    RunResult result = run_engine(source, source_len, image, prove, typst, false); free(source);
-    if (image && result.ok) {
+    RunResult result = run_engine(source, source_len, mode); free(source);
+    if (mode == RUN_RENDER && result.ok) {
       fio_http_status_set(h, 200); content_type(h, "image/png");
       fio_http_write(h, .buf = result.image, .len = result.image_len, .dealloc = free, .finish = 1);
       result.image = NULL;
-    } else if (typst && result.ok) {
+    } else if (mode == RUN_EXPORT && result.ok) {
       char *body = result.text; result.text = NULL;
       send_text(h, 200, "text/plain; charset=utf-8", body, result.len);
     } else {
@@ -445,6 +515,17 @@ static void on_http(fio_http_s *h) {
     publish_activity(); result_free(&result); return;
   }
   send_error(h, 404, "Not found");
+}
+static int sse_auth(fio_http_s *h) {
+  /* facil.io treats a leading text/event-stream in Accept as an upgrade,
+     even on MCP POSTs that also accept JSON. Finish the ordinary HTTP
+     response here and decline the upgrade. In the pinned facil.io version,
+     the refusal path drops an extra IO reference for an answered request. */
+  if (path_is(h, "/mcp")) {
+    fio_io_dup(fio_http_io(h));
+    on_http(h);
+  }
+  return 1;
 }
 static int ws_auth(fio_http_s *h) { return path_is(h, "/ws") && origin_allowed(h) ? 0 : 1; }
 static void ws_open(fio_http_s *h) {
@@ -462,7 +543,7 @@ static void ws_message(fio_http_s *h, fio_buf_info_s message, uint8_t is_text) {
   }
   static char running[] = "{\"type\":\"running\"}";
   fio_http_websocket_write(h, running, sizeof(running) - 1, 1);
-  RunResult result = run_engine(source, source_len, false, prove, false, false); free(source);
+  RunResult result = run_engine(source, source_len, prove ? RUN_PROVE : RUN_EVAL); free(source);
   size_t len; char *json = json_result(result.ok, result.text, result.len, result.ms, &len);
   fio_http_websocket_write(h, json, len, 1); free(json);
   publish_activity(); result_free(&result);
@@ -470,9 +551,11 @@ static void ws_message(fio_http_s *h, fio_buf_info_s message, uint8_t is_text) {
 int main(int argc, char **argv) {
   if (argc > 2) { fprintf(stderr, "usage: %s [host:port]\n", argv[0]); return 2; }
   const char *address = argc == 2 ? argv[1] : "127.0.0.1:7980";
+  if (setenv("OPENSET_WEB", "1", 1)) return 1;
   fio_io_async_attach(&request_queue, 2);
   fio_http_listener_s *listener = fio_http_listen(address,
       .on_http = on_http,
+      .on_authenticate_sse = sse_auth,
       .on_authenticate_websocket = ws_auth,
       .on_open = ws_open,
       .on_message = ws_message,

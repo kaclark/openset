@@ -34,7 +34,7 @@ if (window.Worker && window.WebAssembly) {
 }
 
 async function proveSource(source) {
-  if (await localProofReady && proofWorker) return workerProof('prove', source);
+  if (!source.startsWith("#proof") && await localProofReady && proofWorker) return workerProof('prove', source);
   const response = await fetch('/api/prove', {
     method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({source})
   });
@@ -70,7 +70,8 @@ function claimCard(block, item, index) {
   const claim = lines.shift() || '';
   const verdict = lines.pop() || '';
   const proved = verdict === 'VERDICT PROVED';
-  const external = verdict === 'VERDICT EXTERNAL';
+  const inherited = verdict === 'VERDICT INHERITED';
+  const external = inherited || verdict === 'VERDICT EXTERNAL';
   const passed = proved || verdict === 'VERDICT VERIFIED';
   const article = document.createElement('article');
   article.className = 'theorem-card';
@@ -81,7 +82,7 @@ function claimCard(block, item, index) {
   origin.textContent = `${String(index + 1).padStart(2, '0')} / ${item.slug}.typ`;
   const badge = document.createElement('span');
   badge.className = `theorem-badge ${external ? 'external' : passed ? 'verified' : 'failed'}`;
-  badge.textContent = external ? 'MIZAR SOURCE' : passed ? (proved ? 'PROVED' : 'VERIFIED') : 'FAILED';
+  badge.textContent = inherited ? 'INHERITED' : external ? 'MIZAR SOURCE' : passed ? (proved ? 'PROVED' : 'VERIFIED') : 'FAILED';
   top.append(origin, badge);
 
   const title = document.createElement('h2');
@@ -111,6 +112,7 @@ async function loadTheorems() {
       const sourceResponse = await fetch(`/api/examples/${item.slug}`);
       if (!sourceResponse.ok) throw new Error(`Could not load ${item.slug}`);
       const source = await sourceResponse.text();
+      if (!navigator.onLine && source.startsWith("#proof")) return {item, blocks: []};
       const proof = await proveSource(source);
       if (!proof.output || !/^\s*(?:THEOREM|ASSERTION|STEP|CITATION)\b/m.test(proof.output))
         throw new Error(`Could not check ${item.slug}: ${proof.output || 'empty response'}`);
@@ -121,8 +123,9 @@ async function loadTheorems() {
     gallery.replaceChildren(...cards);
     const verified = cards.filter(card => card.querySelector('.theorem-badge.verified')?.textContent === 'VERIFIED').length;
     const proved = cards.filter(card => card.querySelector('.theorem-badge.verified')?.textContent === 'PROVED').length;
-    const external = cards.filter(card => card.querySelector('.theorem-badge.external')).length;
-    count.textContent = `${verified} VERIFIED · ${proved} PROVED · ${external} MIZAR SOURCES`;
+    const inherited = cards.filter(card => card.querySelector('.theorem-badge.external')?.textContent === 'INHERITED').length;
+    const external = cards.filter(card => card.querySelector('.theorem-badge.external')).length - inherited;
+    count.textContent = `${verified} VERIFIED · ${proved} PROVED · ${inherited} INHERITED · ${external} MIZAR SOURCES`;
   } catch (error) {
     count.textContent = 'CHECK UNAVAILABLE';
     gallery.textContent = error.message;
@@ -160,6 +163,15 @@ async function showSource(article, line = 1, reference = article) {
       if (current) sourceText.scrollTop = Math.max(0, current.offsetTop - sourceText.offsetTop - sourceText.clientHeight / 3);
     });
   } catch (error) { sourceText.textContent = error.message; }
+}
+
+const requestedTheorem = new URLSearchParams(location.search).get('theorem');
+if (requestedTheorem && /^[A-Z][A-Z0-9_]*:[1-9][0-9]*$/.test(requestedTheorem)) {
+  fetch('/api/library/theorem/' + requestedTheorem).then(response => {
+    if (!response.ok) throw new Error('Theorem unavailable');
+    return response.json();
+  }).then(item => showSource(item.article, item.line, item.id))
+    .catch(error => { libraryResults.textContent = error.message; });
 }
 
 document.getElementById('sourceClose').addEventListener('click', () => sourceDialog.close());
