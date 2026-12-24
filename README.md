@@ -1,328 +1,486 @@
-# openset: executable set-builder math in C
+# OpenSet
 
-openset compiles a small, finite subset of Typst-style math into an AST and
-evaluates it in C. It treats set-builder notation as a program: a generator
-chooses values from a finite domain, optional predicates filter them, and the
-expression before `|` produces the result. This follows the usual mathematical
-forms `{x | x in E, P(x)}` and `{f(x) | x in E, P(x)}`.
+Run set-builder expressions, check proofs, and read typeset mathematics in a
+terminal. The browser editor, [MCP tools](#connect-an-agent-with-mcp), and
+[terminal viewer](#terminal-viewer) share one facil.io server on port **7980**.
 
-This is an **experimental language subset**, not a port of the Typst compiler
-or a general Typst document evaluator. Typst normally *typesets* math; this
-program assigns execution semantics to selected equations. It does not run
-Typst layout, macros, arbitrary code blocks, or unbounded domains such as `RR`.
+[Quick start](#quick-start) · [Kitty and tmux](#kitty-and-tmux) · [Write a proof](#write-a-proof) · [Network flow](#two-network-flow-proofs) · [Mizar](#mizar-mathematical-library) · [HTTP API](#http-api) · [Native build](#native-build-and-tests) · [Finite programs](#finite-program-reference) · [Troubleshooting](#troubleshooting)
 
-## Build and run
+## Quick start
+
+Run these commands from the repository root. Docker Compose builds the server,
+including the Mizar index, Pandoc, and Typst. The viewer needs only Python 3
+and its standard library. The examples work without a model or API key.
 
 ```sh
-make
-./settyp examples/sets.typ
-./settyp --png examples/sets.typ examples/sets.png
-chafa examples/sets.png
-./settyp examples/relational.typ
-./settyp --png examples/relational.typ examples/relational.png
-./settyp --prove examples/proofs.typ
-./settyp --prove examples/deduction.typ
-./settyp --export-typst examples/deduction.typ deduction-proof.typ
-make test
+docker compose up --build -d
+curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:7980/api/health
+./openset --demo
 ```
 
-## General deduction and the terminal viewer
+A healthy server returns `{"ok":true,"engine":"openset","server":"facil.io"}`.
+The demo checks the max-flow min-cut theorem and displays its explanation.
+The last line should read `OpenSet  PROVED  max_flow_min_cut`.
 
-A program beginning with `#proof` uses OpenSet's symbolic proof checker.
-See the [proof language, trust boundary and Mizar mappings](docs/proofs.md).
-The native CLI and server worker for these proofs require Linux and Python 3.
-The web editor checks them on the server, so this mode requires a connection.
-The older finite evaluator remains available in browser WebAssembly.
+If the server is already running, start with `./openset` or open the
+[web editor](http://127.0.0.1:7980/). To try a finite check, open
+[Finite proofs](http://127.0.0.1:7980/?example=proofs), press **Run**, and
+select **Proof**. Look for the witness `x = 4` under `contains_four`.
+
+![OpenSet editor with three finite claims on the left and their checked cases, witness, and VERIFIED verdicts on the right](docs/editor-proofs.png)
+
+Explore the [example catalog](http://127.0.0.1:7980/examples.html) or jump
+directly to a task.
+
+| What you want to do | Where to start |
+| --- | --- |
+| Evaluate a set comprehension | [Set builder](http://127.0.0.1:7980/?example=sets) |
+| Prove an identity for arbitrary sets | [Symbolic set proofs](http://127.0.0.1:7980/?example=symbolic) |
+| Read a proof that uses Mizar | [Ford–Fulkerson](http://127.0.0.1:7980/?example=ford) |
+| Check max-flow min-cut for real capacities | [General theorem](http://127.0.0.1:7980/?example=maxflow) |
+| Look up a theorem or read its original proof | [Mizar library](http://127.0.0.1:7980/theorems.html) |
+| Run and edit a multi-turn program | [Agent lab](http://127.0.0.1:7980/agents.html) |
+
+To stop the server, run `docker compose down`. The named `proofs` volume
+survives a normal shutdown. To run without Docker, see the
+[native build](#native-build-and-tests).
+
+## Terminal viewer
+
+### Kitty and tmux
+
+In a Kitty window, run `./openset --graphics kitty`. **Inside tmux**, enable
+passthrough in the viewer pane first. These commands were tested in
+Kitty 0.32.2 with tmux 3.4.
 
 ```sh
-make all mml-index
-./settyp --prove proofs/sets.typ
-./settyp --prove proofs/ford-fulkerson.typ
-./settyp --prove proofs/max-flow-min-cut.typ
-docker compose up --build -d
-./openset --ford
-./openset --demo
+tmux set -p allow-passthrough on
+./openset --graphics kitty
+```
+
+At the `openset>` prompt, type `/ford` or `/demo`. To go straight to a
+proof from the shell, run `./openset --graphics kitty --ford`.
+
+![Ford–Fulkerson in Kitty and tmux with inline equations, a transparent background, and the three Mizar dependencies](docs/terminal.png)
+
+The server converts Markdown and TeX math to Typst with Pandoc, then compiles
+a transparent PNG. Kitty shows your terminal background through the image.
+The light text and colored equations work best on a dark theme.
+
+The viewer sends [Kitty graphics placeholders](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders)
+as rows in normal terminal history. Scroll back with tmux copy mode
+(default `Ctrl-b` then `[`, press `q` to leave). The verdict and theorem IDs
+remain selectable text. Terminal image cache eviction or reattachment can
+remove images from older rows. Run the command again to redraw them.
+
+### Commands
+
+| At the `openset>` prompt | From the shell | Result |
+| --- | --- | --- |
+| `/demo` | `./openset --demo` | Check and explain real-capacity max-flow min-cut. |
+| `/ford` | `./openset --ford` | Check and explain the Mizar-backed Ford–Fulkerson proof. |
+| `/render notes.md` | `./openset --render notes.md` | Typeset a local Markdown file on the server. |
+| `/check proof.typ` | `./openset --check proof.typ` | Check a symbolic proof without saving it. |
+| `/upload proof.typ` | `./openset --upload proof.typ` | Check, store, and print the proof ID. |
+| `/list` | `./openset --list` | Show the latest 50 stored IDs and theorem names. |
+| `/get ID` | `./openset --get ID` | Retrieve the source and check it again. |
+| Type a question | `./openset --ask "Explain a cut"` | Ask the [configured model](#optional-model-connector). |
+| `/new` or `/quit` | | Start a fresh conversation or close the viewer. |
+
+Use `--graphics auto` (the default), `kitty`, `iterm`, or `text`.
+Direct iTerm2 and WezTerm sessions can use `--graphics iterm`. Text mode
+preserves the TeX source for copying and logs. Automatic mode uses text when
+stdout is redirected.
+
+If the server runs elsewhere, you only need the [openset script](openset)
+and Python 3 on the viewer machine. Set `OPENSET_URL` or pass `--url` with
+the server's base URL, without `/mcp`. Files passed to the viewer are read
+locally and sent to that server for checking or rendering.
+
+### Render your own notes
+
+Pipe Markdown to the viewer or pass a file with `--render`. Use single dollar
+signs for inline math and double dollar signs for a displayed equation. The
+quoted delimiter below keeps the shell from expanding the dollar signs.
+
+```sh
+./openset <<'MATH'
+For a finite set $V$, take $A \subseteq V$. Its complement contains
+exactly the elements of $V$ outside $A$.
+
+$$V \setminus A = \{x \in V \mid x \notin A\}$$
+MATH
+```
+
+Rendering displays the prose and equations. To check a claim mechanically,
+send an OpenSet program instead.
+
+## Write a proof
+
+The two program formats both use the `.typ` extension. Put `#proof` on
+the first line to select the symbolic checker.
+
+| Input | Syntax | How to run it |
+| --- | --- | --- |
+| Finite program | Typst-style expressions with explicit domains, `#let`, `#eval`, `#assert`, `#theorem` | Web editor, `./settyp`, or `openset_eval` |
+| Symbolic proof | `#proof` on line one, then typed declarations and proof commands | Web editor, `./openset --check`, `./settyp --prove`, or `openset_prove` |
+| Explanatory notes | Markdown with TeX math | `./openset --render` or standard input |
+
+Here is a complete proof that the intersection of two sets is a subset of
+the first set. Run it against the server from your shell.
+
+```sh
+./openset --check - <<'PROOF'
+#proof
+#theorem restrict(A:Set,B:Set) = $ subset(intersection(A,B),A) $
+intro x
+auto
+qed
+PROOF
+```
+
+The expected result is `OpenSet  PROVED  restrict`. The parameters `A` and
+`B` range over arbitrary subsets of the same finite universe. `intro x` fixes
+an arbitrary element. `auto` checks that membership in both sets implies
+membership in `A`. `qed` succeeds only after every goal closes.
+
+Try replacing `intersection` with `union`. The checker rejects line 4
+because an element of `B` alone can belong to the union. A rejected proof
+can also mean that a step needs more evidence.
+
+For quantified predicates, scoped assumptions, list induction, finite extrema,
+and exact linear arithmetic, see the [proof language guide](docs/proofs.md)
+and [working examples](proofs/sets.typ). The checker is experimental. Its
+own implementation has not been independently verified.
+
+### Read the verdict
+
+| Verdict | What OpenSet established |
+| --- | --- |
+| `VERIFIED` | A finite claim passed on the supplied data and domains. |
+| `PROVED` | The proof closed under OpenSet's deduction rules without imported Mizar premises. |
+| `INHERITED` | A checked derivation relies on one or more typed Mizar imports. The report lists their IDs, including dependencies through lemmas. |
+| `EXTERNAL` | A citation resolved to a record in the pinned Mizar index. |
+| `FAILED` | A check failed. Inspect the offending step or the finite counterexample. |
+
+### Upload and retrieve proofs
+
+Use `--check` to verify a draft on the server without storing it. For a
+local-only check, use `./settyp --prove` with the file path. An upload makes
+the source available to everyone who can reach the [shared proof store](#storage-and-limits).
+
+```sh
+./openset --check proofs/max-flow-min-cut.typ
 ./openset --upload proofs/max-flow-min-cut.typ
 ./openset --list
 ```
 
-The first graph proof inherits Ford–Fulkerson correctness from a pinned
-Mizar interpretation. The second proves max-flow min-cut for arbitrary
-nonnegative real capacities by induction on the edges. Select **Run** in
-the [Ford–Fulkerson](http://127.0.0.1:7980/?example=ford) or
-[max-flow min-cut](http://127.0.0.1:7980/?example=maxflow) editor.
-Click an inherited theorem ID to open the local Mizar source at its proof.
+Copy the full 64-character ID from the output and replace `ID` in
+`./openset --get ID`. The server checks the retrieved source with the
+current checker. The ID is the SHA-256 digest of the submitted source.
+Identical submissions share one record. Changing a comment changes the ID.
 
-The `openset` executable needs only Python's standard library. Run it without
-arguments for interactive input. Use `--url` or `OPENSET_URL` to select a
-different server. Compose includes Pandoc 3.15 and Typst 0.15.1. For a native
-server, put both binaries on the server's PATH to enable graphical output.
+Uploads accept complete `#proof` programs with at least one closed theorem.
+Both `PROVED` and `INHERITED` proofs can be stored. A citation alone, a
+finite test, or an unfinished proof cannot be uploaded. The viewer and
+MCP clients share the same store.
 
-| Command | What it does |
-| --- | --- |
-| `./openset --render notes.md` | Typeset Markdown with inline `$...$` and display `$$...$$` TeX math. Piped input works too. |
-| `./openset --check file.typ` | Check a complete symbolic proof without storing it. |
-| `./openset --upload file.typ` | Check and store a proof. Repeat submissions of identical source return the same ID. |
-| `./openset --get ID` | Retrieve the complete source and recheck with the current kernel. |
-| `./openset --ask "Explain a cut"` | Use the server's optional model connector with `OPENSET_MODEL_ACCESS_TOKEN`. |
+## Two network flow proofs
 
-The server keeps the eight most recent model messages and removes inactive
-sessions after a day on the next successful chat. Use `/new` to start over.
-Model responses can include a fenced `openset` proof. The server checks the
-first such block and returns evidence for the next turn. Upload is explicit.
-Only the formal program receives a verdict. Prose is explanatory.
+For distinct vertices $s,t$ in a finite directed network, a separating cut
+is a subset $S$ containing $s$ and excluding $t$. Write $\delta^+(S)$ for
+the edges leaving $S$ and $c_e$ for each edge's capacity. The largest
+feasible flow value $|f|$ equals the smallest cut capacity.
 
-Rendered equations and prose have a transparent background by default.
-The foreground colors work best on a dark terminal theme.
+$$
+\max_{f\ \mathrm{feasible}} |f|
+= \min_{\substack{S\subseteq V\\s\in S,\ t\notin S}}
+\sum_{e\in\delta^+(S)} c_e
+$$
 
-For Kitty in tmux, use a true-color client and enable passthrough in the
-viewer pane. The client emits ordinary scrollback rows using Kitty graphics
-placeholders and leaves the alternate screen alone.
+| Demo | Assumptions and conclusion | Evidence |
+| --- | --- | --- |
+| `./openset --ford` | Natural-number capacities and edge flows. Mizar's Ford–Fulkerson computation terminates and returns a maximum flow bounded by every separating cut. | `INHERITED` from `GLIB_005:12`, `:17` and `:19`. [Proof](proofs/ford-fulkerson.typ) · [Explanation](proofs/ford-fulkerson.md) |
+| `./openset --demo` | Nonnegative real capacities and real edge flows. A feasible flow and a cut attain the same value, including on networks with loops and parallel edges. | `PROVED` by eight lemmas and induction on the edge list. [Proof](proofs/max-flow-min-cut.typ) · [Explanation](proofs/max-flow-min-cut.md) |
 
-```sh
-tmux set -p allow-passthrough on
-./openset --graphics kitty --demo
+The distinction matters because [Mizar's `FF:ELabeling`](third_party/mizar/mml/glib_005.miz#L127)
+requires natural-valued flows even in theorems 11 and 12, which allow real
+edge weights. The real-capacity proof establishes equality and attainment
+directly. It makes no termination claim for arbitrary real-capacity
+augmenting paths. Inspect the [network definitions](proofs/network.typ)
+and the [Ford–Fulkerson interpretation](proofs/ford.typ).
+
+Run `./openset --graphics kitty --demo` to read the argument and see the
+checker’s verdict beneath it.
+
+![Max-flow min-cut in Kitty and tmux, with the cut bound, induction argument, and OpenSet PROVED verdict](docs/terminal-max-flow.png)
+
+## Mizar Mathematical Library
+
+The repository includes the [original articles](third_party/mizar/mml)
+from release `8.1.15_5.106.1517`. The index lists 1,525 articles, 76,668
+theorem declarations, and 858,162 source citation occurrences.
+See [license and provenance](third_party/mizar/NOTICE.md).
+
+In the [library browser](http://127.0.0.1:7980/theorems.html), search for
+`Ford Fulkerson` or a canonical ID such as `GLIB_005:19`.
+
+![Mizar search result for GLIB_005:19 showing the maximum flow theorem and the Read proof and Copy citation controls](docs/mizar-search.png)
+
+Click **Read proof** or [open theorem 19 directly](http://127.0.0.1:7980/theorems.html?theorem=GLIB_005%3A19).
+The source viewer jumps to line 4961. The next line gives the
+`natural-weighted` hypothesis.
+
+<details>
+<summary>See the theorem in the original Mizar source</summary>
+
+![Source viewer highlighting line 4961 in glib_005.miz, followed by the hypotheses and the start of the proof](docs/mizar-source.png)
+
+</details>
+
+**Cite a record.** Add `#cite MIZAR:XBOOLE_1:1` to a finite program.
+OpenSet displays its statement, source location, and `EXTERNAL` verdict.
+See [examples/mizar.typ](examples/mizar.typ).
+
+**Use a theorem as a premise.** A symbolic proof can import a registered
+rule and instantiate it with typed arguments.
+
+```typst
+#proof
+#import MIZAR:XBOOLE_1:1 as transitive
+#theorem nested(A:Set,B:Set,C:Set) = $ imp(subset(A,B) and subset(B,C),subset(A,C)) $
+use rule = transitive(A,B,C)
+auto rule
+qed
 ```
 
-Kitty and compatible terminals use the [graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/#unicode-placeholders).
-Direct iTerm2 and WezTerm sessions can use `--graphics iterm`. Unsupported
-terminals, redirection and tmux without passthrough use text with TeX source.
-Use `--graphics text` for copyable equations or logs. Images depend on the
-terminal image cache and may disappear on reattach or eviction.
+This returns `INHERITED`. The [bridge](src/mizar_bridge.py) checks the pinned
+article and statement digests. OpenSet trusts the hand-written interpretation
+and checks how the proof uses it. It does not replay the original Mizar proof.
+Only [registered mappings](docs/proofs.md#inheriting-a-mizar-result) can
+supply premises. Click a dependency in the editor's **Proof** tab to inspect
+the Mizar source.
 
-[View the Kitty and tmux screenshot](docs/terminal.png)
+## Connect an agent with MCP
 
-## Local web app
+Use **Streamable HTTP** at `http://127.0.0.1:7980/mcp`. The same server
+handles the web app and terminal requests.
 
-`make serve` builds and starts the facil.io web server at
-`http://127.0.0.1:7980`. The editor and output sit side by side on desktop.
-The arrow in the editor header expands it to full width with output below;
-press it again to restore the two-column layout.
-The editor highlights the executable Typst subset, runs `.typ` source, shows
-text results, checks finite claims in the Proof tab, and displays a downloadable PNG
-rendered by the C engine. No hosted Site or external service is involved.
-Browse the example catalog at `/examples.html`. Each example opens in
-the editor.
-The `/theorems.html` page opens with the complete browsable Mizar article index.
-It also shows the claims in OpenSet examples with finite-domain evidence or
-deductive rules, verdicts, and links back to the source.
+[.codex/config.toml](.codex/config.toml) registers `openset` for Codex in
+this repository. With the server running, open a new Codex session here.
+Run `codex mcp get openset` in the shell to inspect the configuration.
+You can test the endpoint independently with this request.
 
-The `/agents.html` lab runs multi-turn experiments in the same C evaluator,
-compiled to WebAssembly in the browser. Each turn is a `.typ` fragment. The
-demos make speech and a **public** reasoning note executable data with
-`#let say` and `#let reason`; later turns reuse earlier bindings and add
-comprehensions, queries, citations, and proof checks. Edit or add a turn, run
-the full transcript, then save the executable `.typ` program or a JSON trace.
-The page runs three demos automatically and works offline after PWA caching.
-It does not expose any model's private reasoning.
+```sh
+curl -fsS http://127.0.0.1:7980/mcp \
+  -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"openset_eval","arguments":{"source":"$ {x * x | x in [1, 2, 3, 4], x > 2} $"}}}'
+```
 
-An optional chat model can propose a new turn for review. Configure the server
-with `OPENSET_MODEL_URL` (a full OpenAI-compatible chat completion or Ollama
-`/api/chat` URL), `OPENSET_MODEL_NAME`, and `OPENSET_MODEL_ACCESS_TOKEN`.
-Set `OPENSET_MODEL_API_KEY` when the provider requires a bearer key. Docker
-Compose passes these variables through; `host.docker.internal` reaches a model
-running on the Docker host. Enter the access token on the Agents page and
-press **ASK MODEL**. The proposal is added to the editor and is only executed
-when **RUN ALL** is pressed. The provider key stays on the server.
+Look for `{9, 16}` in `result.structuredContent.output` and `isError: false`.
+To try a complete proof workflow, give your agent this prompt.
 
-The web app is installable as a Progressive Web App. Its service worker keeps
-the editor, examples, and engine assets available offline. The editor stores
-your current draft locally. The browser runs the same C evaluator and PNG
-renderer compiled to WebAssembly in a worker; it falls back to the HTTP and
-WebSocket server if WebAssembly cannot start. A Mizar citation can run offline
-after its theorem record has been fetched once. Library search, article
-browsing, and uncached Mizar records still require the server.
+> Fetch the `maxflow` example with `openset_examples`. Pass the returned
+> source unchanged to `openset_prove`. If the theorem is PROVED, store it with
+> `openset_upload_proof`. Retrieve it with `openset_get_proof` and report
+> the proof ID, theorem name, verdict, and any Mizar dependencies.
 
-The committed `web/settyp-wasm.js` and `.wasm` files are generated with
-Emscripten 3.1.74. Rebuild them with `make wasm` when `emcc` is installed, or:
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `openset_examples` | `{}` or `{"slug":"maxflow"}` | List examples or fetch `source`. Try `symbolic`, `ford`, or `maxflow`. Use `network` and `forddefs` for their definitions. |
+| `openset_eval` | `source` | Evaluate a finite program. |
+| `openset_prove` | `source` | Return a proof transcript, finite evidence, or a diagnostic. |
+| `openset_search_mizar` | `query` | Find up to 30 entries by title, statement, or ID. |
+| `openset_upload_proof` | `source` | Check and store a symbolic proof. Return `id`, `verdict`, `theorems`, `imports`, and per-declaration `results`. |
+| `openset_list_proofs` | `{}` | List the latest 50 stored IDs and theorem names. |
+| `openset_get_proof` | `id` | Return the complete source and fresh verification results. |
+| `openset_render` | `source` | Render a C evaluator program as a PNG image block. |
+| `openset_export_typst` | `source` | Export checked `#step` deductions as a Typst document. |
+
+Pass a complete program as the `source` string on each call. Bindings last
+for one run. Check `isError` before using a tool result. For an upload,
+inspect `structuredContent.verdict` and `imports` before relying on the claim.
+
+## Optional model connector
+
+The terminal can send questions to a configured chat model. The browser's
+[agent lab](http://127.0.0.1:7980/agents.html) can ask the same provider to
+propose finite OpenSet source. Both features are optional.
+
+| Environment variable | Where to set it | Purpose |
+| --- | --- | --- |
+| `OPENSET_MODEL_URL` | Server | Full OpenAI-compatible chat completions URL or Ollama `/api/chat` URL. |
+| `OPENSET_MODEL_NAME` | Server | Model identifier accepted by the provider. |
+| `OPENSET_MODEL_ACCESS_TOKEN` | Server and viewer | Shared token for model requests. In the browser, enter it in the agent lab. |
+| `OPENSET_MODEL_API_KEY` | Server only | Provider bearer key, if required. |
+
+Export these settings before starting the server. Compose forwards them to
+the container. Use `host.docker.internal` in the URL for a provider on the
+Docker host. After changing the settings, rerun `docker compose up -d`.
+
+```sh
+curl -fsS http://127.0.0.1:7980/api/agents/model/status
+./openset --ask "Explain why the capacity of every cut bounds a feasible flow."
+```
+
+For follow-ups, run `./openset` and enter questions at the prompt. The
+server retains the last eight messages, including verification feedback.
+It clears sessions inactive for a day on the next successful chat.
+A response can include a fenced `openset` or `typ` block beginning with
+`#proof`. The harness checks the first matching block and includes the result
+in the next turn. Only the formal block receives a verdict. Saving a proof
+requires an explicit upload.
+
+In the browser, **Ask Model** adds a proposed turn for review. **Run All**
+executes the transcript. Later turns can reuse earlier bindings. The three
+included demos run locally, and you can save the program or a JSON trace.
+
+![The Square Workshop in the agent lab, with editable planner source and a checked execution trace for the planner, builder, and verifier](docs/agent-lab.png)
+
+## HTTP API
+
+Use `http://127.0.0.1:7980` as the base URL. Send JSON with
+`Content-Type: application/json` for POST requests.
+
+```sh
+curl -fsS http://127.0.0.1:7980/api/eval \
+  -H 'Content-Type: application/json' \
+  --data '{"source":"$ {x * x | x in [1, 2, 3]} $"}'
+
+curl -fsS http://127.0.0.1:7980/api/harness \
+  -H 'Content-Type: application/json' \
+  --data '{"action":"check","source":"#proof\n#theorem restrict(A:Set,B:Set) = $ subset(intersection(A,B),A) $\nintro x\nauto\nqed\n"}'
+```
+
+| Endpoint | Request and response |
+| --- | --- |
+| `GET /api/health` | Server and engine status. |
+| `GET /api/examples` and `GET /api/examples/{slug}` | Example catalog and source. |
+| `POST /api/eval` and `POST /api/prove` | Pass `source`. Read `ok`, `output`, and `ms`. Failed checks return HTTP 422 with a diagnostic. |
+| `POST /api/render` and `POST /api/export-typst` | Pass C evaluator source for PNG output or a checked `#step` program for a Typst document. |
+| `POST /api/harness` | Viewer actions described below. Inspect `ok` and any `error` or rendering `warning` in the JSON response. |
+| `POST /mcp` | MCP JSON-RPC requests. |
+| `GET /api/library/stats` | Pinned release and index counts. |
+| `POST /api/library/search` | Send `{"query":"Ford Fulkerson"}` for up to 30 matches. |
+| `POST /api/library/browse` | Send `{"page":"0"}` for 40 articles. Add `"article":"GLIB_005"` to browse its theorems. |
+| `GET /api/library/theorem/GLIB_005:19` and `GET /api/library/source/GLIB_005` | Theorem metadata and full article text. |
+| `GET /api/agents/model/status` and `POST /api/agents/model` | Inspect model availability or request a proposed turn with `token`, `task`, and optional `context` and `feedback`. |
+| `WS /ws` | Send `{"source":"...","mode":"prove"}` or omit `mode` to evaluate. Receive status, result, and generic activity messages. |
+
+The harness accepts `check` and `upload` with `source`, `get` with `id`,
+and `list` without arguments. For typeset output, use `demo`, `ford`,
+`render` with `markdown`, or `ask` with `prompt` and `token`. Send the
+returned `session` on follow-up questions. Set `columns` to the terminal
+width and `graphics` to `false` to omit the base64 PNG.
+
+### Storage and limits
+
+- Compose publishes the listener on loopback. **Proof storage is shared and
+  unauthenticated.** Anyone with access can upload and retrieve proofs.
+  Restrict access to trusted clients if you expose the server through a proxy.
+  The model access token applies only to model requests.
+- The Compose `proofs` volume mounts at `/app/state`. A native server uses
+  `OPENSET_STATE_DIR` or `./state`. The SQLite database stores proofs and
+  model sessions, with a 64 MiB limit at the default page size.
+- Programs are limited to 32,768 UTF-8 bytes. The harness accepts 16,000 bytes
+  of Markdown or 2,000 bytes per model prompt. Evaluation and `/api/prove`
+  have a five-second wall limit. The harness has 28 seconds including
+  model requests and rendering.
+- The server runs workers with CPU, memory, and output limits. Browser
+  requests and WebSocket connections support the same origin and
+  `https://openset.piprocess.org`. The vendored facil.io revision is recorded
+  in [vendor/facil-io-commit.txt](vendor/facil-io-commit.txt).
+
+## Native build and tests
+
+On Linux, install a C11 compiler, Make, pkg-config, FreeType and libpng
+development files, SQLite 3, DejaVu fonts, and Python 3. The build links
+`libsqlite3.so.0` by default. Override `SQLITE_LIBS` for a different library.
+The native server needs Pandoc and Typst on its `PATH` for graphical viewer
+output. The Docker image includes Pandoc 3.15 and Typst 0.15.1.
+
+```sh
+make all mml-index
+./settyp examples/sets.typ
+./settyp --prove examples/proofs.typ
+./settyp --prove proofs/sets.typ
+./settyp --prove proofs/ford-fulkerson.typ
+./settyp --prove proofs/max-flow-min-cut.typ
+make serve
+```
+
+`./settyp` runs locally without a server. `./settyp-web` serves the editor,
+MCP, and harness. `make serve` binds to `127.0.0.1:7980`. To run alongside
+Compose, use `./settyp-web 127.0.0.1:7981` and point the viewer at it with
+`./openset --url http://127.0.0.1:7981 --demo`.
+
+Run `make test` for evaluator, proof, and Mizar checks. Run `make test-web`
+for HTTP, MCP, WebSocket, terminal, and model tests. Web tests also use curl,
+Node.js, and Python 3. Put Pandoc, Typst, and tmux on the test machine's
+`PATH` to exercise rendering and scrollback. Model tests use a local fake provider.
+
+### Browser and offline use
+
+The editor runs the finite C evaluator and PNG renderer in a WebAssembly
+worker, with HTTP and WebSocket fallback. The installable web app caches
+the editor, examples, engine assets, and previously fetched Mizar citation
+records. It saves drafts locally. Symbolic `#proof` checks, library searches,
+article browsing, uploads, and model calls require the server.
+
+The repository includes the generated WebAssembly files. Rebuild with
+`make wasm` if `emcc` is installed, or use the pinned Emscripten image.
 
 ```sh
 docker run --rm -v "$PWD":/src -w /src emscripten/emsdk:3.1.74 make wasm
 ```
 
-To run the same app in Docker instead:
+## Finite program reference
 
-```sh
-docker compose up --build -d
-docker compose logs -f settyp
-```
+The C evaluator accepts a small ASCII subset of Typst-style math with OpenSet
+extensions. It evaluates expressions over explicit finite domains. It does
+not execute arbitrary Typst scripts, macros, or layout commands.
 
-Compose publishes `127.0.0.1:7980`, so open `http://127.0.0.1:7980`.
-Stop it with `docker compose down`. The image builds both C executables and
-the browser WebAssembly engine, including the font and runtime libraries needed
-for PNG output.
+### Expressions
 
-The web app and agents share one facil.io listener.
-
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /api/health` | Check that the server is running. |
-| `POST /mcp` | Connect an agent using MCP over Streamable HTTP. |
-| `POST /api/harness` | Send an action (`check`, `upload`, `get`, `list`, `demo`, `ford`, `render`, `ask`). Use `source`, `id`, `markdown` or `prompt` for the corresponding input. Responses include `ok`. |
-| `GET /api/examples` | List the example repository. |
-| `GET /api/examples/{slug}` | Load one listed example's source. |
-| `POST /api/eval` | Evaluate `{ "source": "..." }` and return `{ok, output, ms}`. |
-| `POST /api/prove` | Check finite claims and deductive steps; return their transcript as `{ok, output, ms}`. Invalid or false claims return HTTP 422. |
-| `POST /api/export-typst` | Check deductive steps and return a readable Typst proof document as plain text. Invalid steps return HTTP 422. |
-| `POST /api/render` | Render the same JSON source and return `image/png`. |
-| `WS /ws` | Send `{ "source": "..." }` for evaluation or `{ "source": "...", "mode": "prove" }` for finite verification; receive status and result JSON. |
-
-For example:
-
-```sh
-curl -s http://127.0.0.1:7980/api/eval \
-  -H 'content-type: application/json' \
-  --data '{"source":"$ {x * x | x in [1, 2, 3]} $"}'
-```
-
-facil.io serves static assets, handles JSON and WebSockets, and uses local
-Pub/Sub to fan out generic activity updates. openset runs in a child process
-with source, output, memory, and time limits. The server binds to loopback by
-default; pass a different `host:port` to `./settyp-web` if needed. The
-browser API and WebSocket accept `https://openset.piprocess.org` as an origin.
-The vendored facil.io single header is pinned to the commit recorded in
-`vendor/facil-io-commit.txt`, with its license alongside it.
-
-Run `make test-web` for HTTP, MCP, PNG, WebSocket, Pub/Sub, and browser-origin API
-checks. This test uses `curl`, Node.js, and Python 3 in addition to the C
-build dependencies.
-
-### Connect an MCP client
-
-Start the app with `make serve` or `docker compose up --build -d`. The same
-facil.io process serves the editor and **`http://127.0.0.1:7980/mcp`**.
-The project configuration in [`.codex/config.toml`](.codex/config.toml) registers
-it as `openset` for Codex in this repository. Start a new Codex session here
-after the server is running. For other agents, select Streamable HTTP and
-enter the same URL. The endpoint accepts JSON-RPC over POST. Opening it with
-a browser GET returns HTTP 405.
-
-| Tool | Arguments | Result |
-| --- | --- | --- |
-| `openset_examples` | `{}` or `{"slug":"deduction"}` | List the catalog or retrieve a runnable program. |
-| `openset_search_mizar` | `query` | Find up to 30 pinned Mizar entries by title, ID or statement. Try `Ford Fulkerson`. |
-| `openset_upload_proof` | `source` | Check a `#proof` program, save only successful proofs and return the full SHA-256 source ID, statements, steps and dependencies. |
-| `openset_get_proof` | `id` | Retrieve and recheck the exact program, including imported dependencies. |
-| `openset_list_proofs` | `{}` | Return the 50 most recently stored proof IDs and theorem names. |
-| `openset_eval` | `source` | Evaluate a finite OpenSet program and return its output. |
-| `openset_prove` | `source` | Check claims and deductions, including witnesses and counterexamples. |
-| `openset_render` | `source` | Return a PNG as an MCP image block. |
-| `openset_export_typst` | `source` | Return a checked deductive proof as Typst text. |
-
-For example, call `openset_eval` with the following arguments to get `{9, 16}`.
-
-```json
-{"source":"$ {x * x | x in [1, 2, 3, 4], x > 2} $"}
-```
-
-Send a complete program on each call. Bindings last for one run. Use ASCII
-operators such as `in` and keep the source within 32,768 UTF-8 bytes. Use slugs `symbolic`, `ford` and `maxflow` for symbolic programs.
-Fetch `network` and `forddefs` to inspect their definitions. Evaluation
-and proof checks have a five-second limit. The harness worker has a
-28-second wall limit including model and rendering subprocesses. Evaluation, proof and
-export results include text and `structuredContent` with `ok`, `output` and
-`ms`. Check `isError` for tool failures and read the returned diagnostic
-before retrying. For a proof example, pass the `source` from
-`openset_examples({"slug":"deduction"})` to `openset_prove`.
-
-The proof store uses the Compose `proofs` volume or the native
-`OPENSET_STATE_DIR` directory (default `./state`). The shared SQLite
-database has a 64 MiB limit with default page size. The server restricts
-programmatic SQLite queries to the public Mizar index. The local CLI
-retains read-only access to user-specified databases.
-
-Proof uploads and retrieval have no authentication. All clients with access
-can read shared proofs. Compose publishes the listener on loopback.
-If you forward the web app through a proxy, restrict access to `/mcp` and `/api/harness` to
-trusted clients. The evaluator can read SQLite databases visible to the
-server process.
-
-### Rendering
-
-The PNG is rendered inside the C executable with FreeType and libpng. It
-contains each source equation and its evaluated result. It is a focused
-set-builder renderer, not a replacement for Typst's page layout engine.
-openset does not read or reverse-engineer a rendered PDF. The example uses an
-explicit finite domain because `range(...)` without `#` is not available
-directly in Typst math mode.
-
-Building the PNG renderer requires the `freetype2` and `libpng` development
-packages discoverable through `pkg-config`. The default font is DejaVu Serif;
-set `OPENSET_FONT=/path/to/font.ttf` to use another TrueType font.
-
-Typst's Rust compiler separates parsing, evaluation, layout into frames, and
-raster export. openset currently parses its smaller language, evaluates it,
-then lays out rows of equations and values for raster export. It does not
-implement Typst's general content model, page frames, or full math layout.
-
-## Finite domain relational calculus
-
-A relation is a set of equal-length list tuples, such as
-`{["Captain", "Kirk", 1], ["Science", "Spock", 2]}`. The new functions are:
-
-- `domain(R)` returns the set of atomic values occurring in relation `R`.
-- `holds(R, a, b, ...)` tests whether a tuple occurs in `R`.
-- `exists(x, D, P)` and `forall(x, D, P)` bind `x` over finite domain `D`
-  while evaluating predicate `P`.
-- `select_eq(R, column, value)`, `project(R, column, ...)`, and
-  `join_eq(A, a_column, B, b_column)` provide relational algebra counterparts.
-  Columns use zero-based indexes. A join concatenates the two matched tuples.
-
-For example, `examples/relational.typ` computes captains with domain variables
-and `holds`, then computes the same relation using `project(select_eq(...))`.
-It also compares a calculus query with an algebraic join query. The equality
-assertions pass. This demonstrates a finite, guarded fragment of
-[domain relational calculus](https://en.wikipedia.org/wiki/Domain_relational_calculus)
-and the correspondence described by
-[Codd's theorem](https://en.wikipedia.org/wiki/Codd%27s_theorem). It is not a
-proof or a complete implementation of every safe calculus expression.
-
-Like the [Typst SQLite plugin](https://github.com/jrossi/typst-wasm-sqlite),
-openset can turn query rows into values used by later equations. Its C runtime
-also accepts `sqlite("database.sqlite", "SELECT ...")`, returning a set of
-tuples. The database is opened read-only and each column must be integer or
-text. Duplicate SQL rows collapse under set semantics. This native loader
-uses the SQLite C library already installed on the machine; it is not a WASM
-plugin. SQL functions, aggregate queries, and null handling are outside the
-calculus correspondence tested here.
-
-The relational built-ins (`domain`, `holds`, quantifiers, algebra, and
-`sqlite`) are openset extensions. They are rendered by openset's C PNG renderer;
-stock Typst does not provide these functions by default. The SQLite loader
-currently links the installed Linux `libsqlite3.so.0`; set `SQLITE_LIBS` when
-building against a different SQLite library.
-
-One statement goes on each line. Blank lines and `//` comments are allowed.
-The executable forms are:
+Write one statement per line. Blank lines and `//` comments are allowed.
+`#let` binds a value. A bare equation or `#eval` prints a result. `#assert`
+and `#theorem` check predicates and fail on a false claim.
 
 ```typst
-#let name = $ expression $
-$ expression $
-#eval $ expression $
-#assert $ predicate $
-#theorem name = $ predicate $
+#let nums = $ range(1, 10) $
+#let evens = $ {x | x in nums, x % 2 = 0} $
+#eval $ evens $                         // {2, 4, 6, 8}
+$ [x * x | x in nums, x < 5] $          // [1, 4, 9, 16]
+$ {x: x * x | x in nums, x < 5} $       // {1: 1, 2: 4, 3: 9, 4: 16}
+$ {x + y | x in [1, 2], y in [10, 20]} $
+#assert $ len(evens) = 4 $
+#theorem only_even = $ forall(x, evens, x % 2 = 0) $
 ```
 
-`#let` binds a result for later lines. A bare equation or `#eval` prints a
-result. `#assert` and `#theorem` exit with an error if their predicates are
-false during normal evaluation. `#eval`, `#assert`, and `#theorem` are openset
-commands, not standard Typst functions.
+- A comprehension generates values, filters them by predicates, and evaluates
+  the expression before `|`. Sets remove duplicates in first-seen order.
+  Lists keep duplicates. Later dictionary entries replace earlier values
+  with the same key.
+- Generators form nested loops. Later domains can refer to earlier bindings.
+  Parenthesize a membership test such as `(x in allowed)` inside a predicate
+  to distinguish it from a generator.
+- Literals include signed integers, quoted strings, lists, sets, and
+  dictionaries. Operators include `+ - * / %`, `= == != < <= > >=`, `in`,
+  and `and or not`. Division truncates. Booleans print as `0` or `1`.
+- Use `range(stop)` or `range(start, stop, step)` with optional step.
+  The stop value is excluded. Other built-ins include `len`, `union`,
+  `intersection`, and `difference`. Domains must be finite lists or sets.
+  Collections are capped at 100,000 elements. Overflow and division by zero
+  raise errors.
 
-## Finite proof checks
+### Finite proof checks
 
-Use `./settyp --prove examples/proofs.typ` or open the Proof tab after running
-an example. The C evaluator checks named `#theorem` claims and `#assert`
-statements against the values in the program. It shows the values counted by
-`len(...)`, the evaluated sides of a comparison, and cases for `forall` and
-`exists`. A failed universal claim shows a counterexample; a true existential
-claim shows a witness. Each explicit quantifier domain is finite. The output
-shows at most 32 cases per quantifier, while checking all values in that domain
-within the server's execution limits. Other predicates receive an evaluated
-truth value. A false claim produces a nonzero exit status.
+`./settyp --prove examples/proofs.typ` reports comparisons, quantifier
+cases, witnesses, and counterexamples. The transcript displays at most
+32 cases per quantifier. A failed claim gives a nonzero exit status.
 
-The `examples/deduction.typ` program also shows symbolic deductive steps.
-Each step names its claim and cites an inference rule and, when needed,
-previously checked steps:
+The C evaluator also checks short symbolic deductions such as those in
+[examples/deduction.typ](examples/deduction.typ).
 
 ```typst
 #step identity_a = $ A = A $ by refl
@@ -331,83 +489,56 @@ previously checked steps:
 #theorem both_equalities = $ (A = A) and (B = B) $ by exact both
 ```
 
-The C checker compares syntax trees for `refl`, `exact`, `symm`, `trans`,
-`and_intro`, `and_left`, and `and_right`. It rejects unknown or later citations,
-duplicate names, unsupported formulas, and steps that do not follow from the
-cited premises. This first deductive fragment accepts equality of symbolic
-names or integers and conjunctions of such equalities. It does not evaluate
-symbolic names, and it reports `VERDICT PROVED` rather than the finite checker’s
-`VERDICT VERIFIED`. `--export-typst` writes a readable Typst document from
-checked deductive steps; `--png` renders them using the C renderer.
+These rules compare syntax trees for equalities and conjunctions. They
+support `refl`, `exact`, `symm`, `trans`, `and_intro`, `and_left`, and
+`and_right`. Each cited premise must already be checked. Use the
+[symbolic proof language](docs/proofs.md) for quantified proofs and induction.
 
-The finite mode is bounded verification by execution, not a general proof assistant.
+### Rendering
 
-## Mizar Mathematical Library
-
-The pinned Mizar release `8.1.15_5.106.1517` is included in
-`third_party/mizar/mml/`: 1,525 original `.miz` articles containing their
-proof sources. Run `make mml-index` to rebuild the ignored SQLite index. It
-indexes 76,668 theorem declarations and 858,162 source citation occurrences.
-The index is a source-level search aid, not an independent Mizar parser or
-proof checker. See [third_party/mizar/NOTICE.md](third_party/mizar/NOTICE.md)
-for provenance and license terms.
-
-Use the Theorems page to browse all 1,525 articles, page through every indexed
-theorem in an article, and read or download each original `.miz` proof source.
-Its source viewer jumps to the theorem's line with line numbers and Mizar syntax
-highlighting. Search statements or canonical
-`ARTICLE:number` identifiers, then copy a citation into an OpenSet program:
-
-```typst
-#cite MIZAR:XBOOLE_1:1
+```sh
+./settyp --png examples/sets.typ sets.png
+./settyp --png examples/relational.typ relational.png
+./settyp --export-typst examples/deduction.typ deduction-proof.typ
 ```
 
-`./settyp --prove examples/mizar.typ` reports the imported statement and its
-source line with `VERDICT EXTERNAL`. `--png` renders the reference, and
-`--export-typst` includes it in an export. The C checker confirms that the
-reference exists in the pinned index. It does **not** parse the Mizar proof,
-recheck it, or admit the statement as a premise for OpenSet's deductive rules.
-The `examples/mizar.typ` program pairs a citation with a separate finite claim
-that OpenSet checks itself.
+The C renderer lays out source equations and results with FreeType and
+libpng. Its default font is DejaVu Serif. Set `OPENSET_FONT` to another
+TrueType font path to override it. The export command writes a Typst
+document from checked steps. For typeset prose with inline math, use
+[the viewer's Markdown input](#render-your-own-notes).
 
-Library API: `GET /api/library/stats`,
-`POST /api/library/search` with `{"query":"subset"}` (up to 30 results), and
-`GET /api/library/theorem/XBOOLE_1:1` for exact lookup and source links.
-`POST /api/library/browse` with `{"page":"0"}` lists 40 articles at a time;
-add `"article":"XBOOLE_1"` to page through its theorem entries. The original
-source is available at `GET /api/library/source/XBOOLE_1`.
+### Finite domain relational calculus
 
-## Expressions
+A relation is a set of equal-length tuples such as
+`{["Captain", "Kirk", 1], ["Science", "Spock", 2]}`.
 
-```typst
-#let nums = $ range(1, 10) $
-#let evens = $ {x | x in nums, x % 2 = 0} $
-$ evens $                              // {2, 4, 6, 8}
-$ [x * x | x in nums, x < 5] $         // [1, 4, 9, 16]
-$ {x: x * x | x in nums, x < 5} $      // {1: 1, 2: 4, 3: 9, 4: 16}
-$ {x + y | x in [1, 2], y in [10, 20]} $
-```
+| Function | Meaning |
+| --- | --- |
+| `domain(R)` | Set of atomic values in the relation. |
+| `holds(R, a, b, ...)` | Test whether a tuple occurs in the relation. |
+| `exists(x, D, P)` and `forall(x, D, P)` | Bind `x` over the finite domain `D` and check `P`. |
+| `select_eq(R, column, value)` and `project(R, column, ...)` | Select matching tuples and project columns by zero-based index. |
+| `join_eq(A, a_column, B, b_column)` | Concatenate matching tuples from both relations. |
 
-- `{projection | variable in domain, predicate, ...}` produces a set and
-  removes duplicates, keeping first occurrence order in printed output.
-- `[projection | ...]` produces a list and keeps duplicates.
-- `{key: value | ...}` produces a dictionary. Later values replace earlier
-  values for the same key.
-- Multiple generators form a nested loop. Each domain can refer to variables
-  bound by earlier generators.
-- Literals include signed integers, quoted strings, lists, sets, and
-  dictionaries. Parentheses group expressions.
-- Operators: `+ - * / %`, `= == != < <= > >=`, `in`, `and or not`.
-  Division is truncating integer division. Boolean results print as `0` or `1`.
-- Built-ins: `range(stop)`, `range(start, stop[, step])`, `len(value)`,
-  `union(a, b)`, `intersection(a, b)`, and `difference(a, b)`.
+[examples/relational.typ](examples/relational.typ) compares finite, guarded
+[domain relational calculus](https://en.wikipedia.org/wiki/Domain_relational_calculus)
+queries with their relational algebra equivalents. The checked examples
+illustrate [Codd's theorem](https://en.wikipedia.org/wiki/Codd%27s_theorem).
+Their assertions cover the supplied relations.
 
-Domains must be finite lists or sets. `range` excludes its stop value. Results
-are capped at 100,000 elements per collection; arithmetic overflow and division
-by zero are errors. For a membership test inside a comprehension predicate,
-write parentheses, for example `(x in allowed)`, so it is distinguished from
-a generator clause.
+The native CLI can read `sqlite("database.sqlite", "SELECT ...")` into a
+set of tuples. Use a single read-only query with integer or text columns.
+Duplicate rows collapse. Server-side OpenSet programs can query only
+`third_party/mizar/mml.sqlite`, the public Mizar index.
 
-The parser intentionally supports one equation per line and a narrow ASCII
-notation. Typst Unicode symbols, implicit multiplication, attachments,
-fractions, arbitrary Typst scripting, and multiline equations are future work.
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Connection refused | Run `docker compose ps` and `docker compose logs --tail 50 settyp`. Check `/api/health` on the same port as the viewer. |
+| Raw TeX appears in Kitty | Run `./openset --graphics kitty --demo` in a terminal. In tmux, enable passthrough in that pane. Check any rendering warning from the server. |
+| A proof file appears as prose | Piped input defaults to Markdown. Use `./openset --check - < proofs/sets.typ` to check a program from stdin. |
+| A citation resolves but an import fails | Only registered typed mappings can be imported. On a native install, run `make mml-index` and check the ID and required definitions. |
+| Opening `/mcp` in a browser returns 405 | The endpoint accepts POST. Try the [JSON-RPC example](#connect-an-agent-with-mcp). |
+| Chat says the model is unavailable | Inspect `/api/agents/model/status` and the [connector settings](#optional-model-connector). The proof demos run without a provider. |
