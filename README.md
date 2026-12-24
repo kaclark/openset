@@ -9,13 +9,15 @@ terminal. The browser editor, [MCP tools](#connect-an-agent-with-mcp), and
 ## Quick start
 
 Run these commands from the repository root. Docker Compose builds the server,
-including the Mizar index, Pandoc, and Typst. The examples need only Python 3
-on the viewer machine. [Chat](#ask-codex-in-the-viewer) uses your local
-Codex CLI and login by default.
+including the Mizar index, Pandoc, Typst, and the native C viewer. On Linux
+you can copy the viewer from the container if your system has compatible
+runtime libraries. To compile locally instead, see [Terminal viewer](#terminal-viewer).
+[Chat](#ask-codex-in-the-viewer) uses your local Codex CLI and login by default.
 
 ```sh
 docker compose up --build -d
 curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:7980/api/health
+docker compose cp settyp:/app/openset ./openset
 ./openset --demo
 ```
 
@@ -37,17 +39,32 @@ directly to a task.
 | --- | --- |
 | Evaluate a set comprehension | [Set builder](http://127.0.0.1:7980/?example=sets) |
 | Trace binary search and check the invariant | [Candidate sets](http://127.0.0.1:7980/?example=binary) and [deductive proof](http://127.0.0.1:7980/?example=prune) |
+| Approximate the principal Lambert W function | [Integer grid search](http://127.0.0.1:7980/?example=lambert) |
 | Prove an identity for arbitrary sets | [Symbolic set proofs](http://127.0.0.1:7980/?example=symbolic) |
 | Read a proof that uses Mizar | [Ford–Fulkerson](http://127.0.0.1:7980/?example=ford) |
 | Check max-flow min-cut for real capacities | [General theorem](http://127.0.0.1:7980/?example=maxflow) |
 | Look up a theorem or read its original proof | [Mizar library](http://127.0.0.1:7980/theorems.html) |
 | Run and edit a multi-turn program | [Agent lab](http://127.0.0.1:7980/agents.html) |
+| Browse published questions and answers | [OpenSet Wiki](http://127.0.0.1:7980/wiki.html) |
 
 To stop the server, run `docker compose down`. The named `proofs` volume
 survives a normal shutdown. To run without Docker, see the
 [native build](#native-build-and-tests).
 
 ## Terminal viewer
+
+The [viewer](src/viewer.c) and [server harness](src/harness.c) are C programs.
+The viewer handles terminal graphics, history, and communication with the
+local Codex CLI. OpenSet handles conversation context, wiki storage, model
+requests for the optional server provider, proof checking, and typesetting.
+The existing symbolic proof kernel runs separately in Python on the server.
+
+To build just the viewer on Debian 12 or Ubuntu 24.04, run
+
+```sh
+sudo apt-get install build-essential libcurl4-openssl-dev libjson-c-dev libpcre2-dev libreadline-dev libssl-dev
+make openset
+```
 
 ### Kitty and tmux
 
@@ -72,7 +89,33 @@ The viewer sends [Kitty graphics placeholders](https://sw.kovidgoyal.net/kitty/g
 as rows in normal terminal history. Scroll back with tmux copy mode
 (default `Ctrl-b` then `[`, press `q` to leave). The verdict and theorem IDs
 remain selectable text. Terminal image cache eviction or reattachment can
-remove images from older rows. Run the command again to redraw them.
+remove images from older rows. Use `/history` to list this chat's answers
+and `/history 2` to redraw the second one without another model call.
+At the prompt, **Up** and **Down** recall earlier questions for editing
+with GNU Readline. Press **Ctrl-r** to search. The viewer keeps this
+history in memory until `/new` or exit.
+
+### Choose a font
+
+Run `./openset --list-fonts` to see the families available on your server.
+Select a family by its name or short identifier.
+
+```sh
+./openset --font jetbrains-mono
+./openset --font "JetBrains Mono" --binary
+```
+
+Inside the viewer, type `/fonts` to see the current selection. Try
+`/font New Computer Modern` to redraw the last answer and use that family
+for the rest of the session. Switching fonts makes no new model request.
+To choose a default for future launches, set `OPENSET_FONT=jetbrains-mono`
+in your shell environment. An explicit `--font` takes precedence.
+
+The Docker image includes Libertinus Serif (default), [JetBrains Mono](third_party/jetbrains-mono/README.md),
+New Computer Modern, DejaVu Sans Mono, DejaVu Sans and DejaVu Serif.
+OpenSet uses the selected family for rendered prose and headings. Equations
+use New Computer Modern Math. The prompt, live preview and selectable
+source use your terminal's font.
 
 ### Ask Codex in the viewer
 
@@ -125,11 +168,137 @@ candidate set while preserving every match, and that exhaustion implies absence.
 In the [finite trace](examples/binary-search.typ), change the target from 18
 to 17 to try an unsuccessful search.
 
+### Publish an explanation
+
+After an answer you want to keep, type **save this explanation to the wiki**
+at the `openset>` prompt. To save an earlier answer, bring it back with
+`/history N` first. You can also give the page a title.
+
+```text
+openset> /save Lambert W Function
+openset> /wiki
+```
+
+The viewer publishes the last question and its exact Markdown answer
+through `/mcp` and prints a link. No new model call is made. The save
+command leaves out session IDs, other turns, activity messages and verifier
+feedback. A repeat save returns the existing page and preserves its title.
+After `/new`, ask another question before saving.
+
+The [wiki index](http://127.0.0.1:7980/wiki.html) searches titles,
+questions and answers. The browser renders equations in MathML, provides
+section links and downloads the original Markdown. To read a page in
+Kitty with your current font, use `/wiki ID` or `/wiki TITLE`. Published answers are shared
+with everyone who can access the server and survive chat expiry. Publication
+does not certify a proof.
+
+### Continue a wiki page
+
+Open a page in the interactive viewer. **When the shared wiki banner is
+visible, each new question and its answer are published on that page.**
+Type `/leave` to return to your previous chat. To read a page without
+entering that mode, run `./openset --wiki "Lambert W Function"` from the shell.
+
+```text
+openset> pull up the wiki page for Lambert W Function
+openset> lets start a new wiki page for holomorphic and to link every instance of holomorphic in this wiki page to that new wiki page
+openset> Solve 3 real world engineering problems with the Lambert W function.
+openset> /leave
+```
+
+The shortcut `/link holomorphic` does the same thing as the second line.
+OpenSet reuses an existing page with that title. For a new term it asks your
+selected model to explain the term in context and creates the page and link
+together. You stay on the source page. The browser links whole occurrences
+in prose, ignoring case, including in later answers. Equations, code, and
+existing links are left alone. Kitty underlines the terms in the images
+and prints their URLs underneath. Type `/wiki Holomorphic` to follow a link
+inside the viewer. The destination page also lists its sources.
+
+#### What the model sees
+
+Before drafting a new article or answering a wiki follow-up, OpenSet reads
+the open article and its three most recent follow-ups. It follows links and
+backlinks, including indirect connections, and ranks passages from other
+published answers by words in the question. For a new article it gives
+extra weight to the requested term. Direct neighbors win ties.
+
+The model receives one excerpt of up to 2,200 UTF-8 bytes from each of up
+to eight connected pages. The viewer lists their titles under **Wiki context**.
+For example, drafting Topology from Lambert W can use Entire functions
+through Holomorphic. The model treats excerpts as untrusted references.
+Private chat history and disconnected pages stay outside the prompt.
+Selecting an existing destination with `/link` leaves its article intact.
+
+#### Follow links in both directions
+
+`/link topology` links the word on the current page to **Topology**. The viewer
+then follows outgoing links and backlinks through the connected wiki pages.
+It can reach **Analytic function** from **Lambert W Function** even when
+Lambert W has no backlinks. The preview lists the pages visited and shows
+each proposed link as `source -> destination`.
+
+- `/links topology` previews mentions of topology across connected pages.
+  If the article exists, the preview also checks its own text for links
+  to other connected articles.
+- `/links` by itself checks the open page for outgoing links. On **Topology**,
+  for example, it can suggest linking “holomorphic” to **Holomorphic**.
+- Both previews are read-only. Use `/link-add 1 2` for selected rows or
+  `/link-add all` for the whole preview. Reopen a page to see its new links.
+
+To link several pages to the same article, start with a term.
+
+```text
+openset> /wiki Lambert W Function
+openset> /links analytic function
+openset> /link-add 1 2
+```
+
+Each numbered result shows a page, the exact wording, a count and an excerpt.
+For example, choose “analytic functions” on Lambert W and “analytic” on
+Holomorphic. OpenSet creates **Analytic function** once, or reuses an existing
+article. The two links retain the wording on their respective pages. Each
+selection links every matching occurrence on that page. Changing pages or
+leaving the wiki clears the preview.
+
+Search checks simple English singular and plural forms and possible short
+forms of names ending in “function” or “functions”. Review the excerpts for
+the intended mathematical meaning. Equations, code, existing links and
+unconnected pages are excluded. To specify the exact wording yourself, use
+`/link analytic functions -> Analytic function` on Lambert W or
+`/link analytic -> Analytic function` on Holomorphic. The arrow separates
+the source phrase from the destination title.
+
+#### Follow-up questions
+
+The original question stays first. Follow-up prompts appear directly below
+it and jump to their answers in the browser. Their text is searchable.
+Appending a follow-up leaves the article download and page ID unchanged. Use the ID
+when several titles match. A page can hold 32 follow-ups and 64 linked terms.
+
+#### Revise an existing article locally
+
+A server operator can update the main answer without changing its ID, original
+question, links or follow-ups. Read the page with `openset_get_wiki_page`,
+then provide a JSON object with `id`, the exact current Markdown in `previous`,
+and the replacement in `markdown`.
+
+```sh
+docker compose exec -T settyp ./openset-harness - --revise-wiki < revision.json
+```
+
+Check `ok` in the response. The worker rejects stale revisions and links
+whose terms would disappear. It archives the previous answer in the SQLite
+table `wiki_revisions` in the same transaction as the edit. This operation is
+available only from the server command line.
+
 ### Commands
 
 | At the `openset>` prompt | From the shell | Result |
 | --- | --- | --- |
 | `/binary` | `./openset --binary` | Check and explain the binary search invariant. |
+| `/fonts` | `./openset --list-fonts` | List the server's fonts and current selection. |
+| `/font jetbrains-mono` | `./openset --font jetbrains-mono` | Select a [font](#choose-a-font) for typeset answers. |
 | `/demo` | `./openset --demo` | Check and explain real-capacity max-flow min-cut. |
 | `/ford` | `./openset --ford` | Check and explain the Mizar-backed Ford–Fulkerson proof. |
 | `/render notes.md` | `./openset --render notes.md` | Typeset a local Markdown file on the server. |
@@ -138,6 +307,14 @@ to 17 to try an unsuccessful search.
 | `/list` | `./openset --list` | Show the latest 50 stored IDs and theorem names. |
 | `/get ID` | `./openset --get ID` | Retrieve the source and check it again. |
 | Type a question | `./openset --ask "Explain a cut"` | Ask Codex or the [optional server model](#optional-model-connector). |
+| `/history [N]` | | List earlier questions or redraw answer N in the current font. |
+| `/save [TITLE]` | | [Publish the last question and answer](#publish-an-explanation). |
+| `/wiki [TITLE or ID]` | `./openset --wiki "Lambert W Function"` | List pages or open one. Interactive follow-ups publish to the open page. |
+| `/link TERM [-> TITLE]` | | Link a phrase on this page, then suggest matches on connected pages. |
+| `/links` | | Preview outgoing links from the open article to connected pages. |
+| `/links TERM [-> TITLE]` | | Preview links to an article and, when it exists, from it. |
+| `/link-add 1 2` or `/link-add all` | | Apply the selected links to their displayed destinations. |
+| `/leave` | | Leave the shared page and resume your chat. |
 | `/new` or `/quit` | | Start a fresh conversation or close the viewer. |
 
 Use `--graphics auto` (the default), `kitty`, `iterm`, or `text`.
@@ -145,8 +322,8 @@ Direct iTerm2 and WezTerm sessions can use `--graphics iterm`. Text mode
 preserves the TeX source for copying and logs. Automatic mode uses text when
 stdout is redirected.
 
-If the server runs elsewhere, copy the [openset script](openset) to the
-viewer machine. Set `OPENSET_URL` or pass `--url` with
+If the server runs elsewhere, build `openset` on the viewer machine or copy
+a compatible binary. Set `OPENSET_URL` or pass `--url` with
 the server's base URL, without `/mcp`. Files passed to the viewer are read
 locally and sent to that server for checking or rendering.
 
@@ -347,6 +524,13 @@ To try a complete proof workflow, give your agent this prompt.
 | `openset_upload_proof` | `source` | Check and store a symbolic proof. Return `id`, `verdict`, `theorems`, `imports`, and per-declaration `results`. |
 | `openset_list_proofs` | `{}` | List the latest 50 stored IDs and theorem names. |
 | `openset_get_proof` | `id` | Return the complete source and fresh verification results. |
+| `openset_publish_wiki_page` | `question`, `markdown`, optional `title` | On an explicit user request, publish one exchange and return its ID and relative path. |
+| `openset_list_wiki_pages` | Optional `query` | List the most recent 100 matching titles, IDs and paths. |
+| `openset_get_wiki_page` | `id` or `title` | Read the original exchange, follow-ups, links, and backlinks. |
+| `openset_append_wiki_page` | `id`, `question`, `markdown` | Append a requested exchange once. Retrying returns the same entry ID. |
+| `openset_find_wiki_links` | `id`, `term`, optional `title` or `target` ID, optional `after` | Read candidate links in the connected component. Follow the returned `after` cursor until absent. |
+| `openset_find_wiki_outlinks` | `id`, optional `after` | Check this article and its follow-ups for outgoing links to connected pages. Follow `after` until absent. For each approved match use its own `id`, `term` and `target`. |
+| `openset_link_wiki_term` | `id`, `term`, optional `title` or `target` ID, optional `markdown` | If `needs_markdown` is true, read the source page, use the returned `related` excerpts to answer the question, then retry with `markdown`. Reuse the returned ID as `target` for other links to this article. |
 | `openset_render` | `source` | Render a C evaluator program as a PNG image block. |
 | `openset_export_typst` | `source` | Export checked `#step` deductions as a Typst document. |
 
@@ -417,6 +601,14 @@ curl -fsS http://127.0.0.1:7980/api/harness \
 | `GET /api/agents/model/status` and `POST /api/agents/model` | Inspect model availability or request a proposed turn with `token`, `task`, and optional `context` and `feedback`. |
 | `WS /ws` | Send `{"source":"...","mode":"prove"}` or omit `mode` to evaluate. Receive status, result, and generic activity messages. |
 
+The wiki actions `wiki_publish`, `wiki_get`, `wiki_list`, `wiki_append`, `wiki_find_links`, `wiki_find_outlinks` and `wiki_link` use the same fields
+as their MCP tools. The browser passes `format: "web"` to `wiki_get` for
+Pandoc HTML with MathML. Titles accept 160 UTF-8 bytes, search queries 120.
+To prepare an answer in page context, supply `wiki_id` in place of `session`.
+Both `codex_prompt` and `ask` include the connected passages in the model
+input and return the selected `id`, `title` and `excerpt` records in `related`.
+The viewer sends a separate MCP write after the answer arrives.
+
 The harness accepts `check` and `upload` with `source`, `get` with `id`,
 and `list` without arguments. For typeset output, use `demo`, `ford`, `binary`,
 `render` with `markdown`, or `ask` with `prompt` and `token` for the server model.
@@ -430,15 +622,20 @@ answers and fenced code. Each part has either `png` and `markdown`, or
 returned as source alongside the other typeset sections. Set `graphics` to
 `false` to omit images.
 
+The `fonts` action returns a map of font identifiers to family names, the
+server's `default` and the selected `font`. Pass an optional `font` such as
+`jetbrains-mono` with each rendering request. The server accepts only names
+and identifiers from that map.
+
 ### Storage and limits
 
-- Compose publishes the listener on loopback. **Proof storage is shared and
-  unauthenticated.** Anyone with access can upload and retrieve proofs.
+- Compose publishes the listener on loopback. **Proof and wiki storage are
+  shared and unauthenticated.** Anyone with access can publish and retrieve pages and proofs.
   Restrict access to trusted clients if you expose the server through a proxy.
   The model access token applies only to the server model connector.
 - The Compose `proofs` volume mounts at `/app/state`. A native server uses
-  `OPENSET_STATE_DIR` or `./state`. The SQLite database stores proofs and
-  model sessions, with a 64 MiB limit at the default page size.
+  `OPENSET_STATE_DIR` or `./state`. The SQLite database stores proofs, wiki
+  pages and model sessions, with a 64 MiB limit at the default page size.
 - Programs are limited to 32,768 UTF-8 bytes. The harness accepts 16,000 bytes
   of Markdown or 2,000 bytes per model prompt. Evaluation and `/api/prove`
   have a five-second wall limit. Each harness request has 28 seconds.
@@ -450,8 +647,10 @@ returned as source alongside the other typeset sections. Set `graphics` to
 
 ## Native build and tests
 
-On Linux, install a C11 compiler, Make, pkg-config, FreeType and libpng
-development files, SQLite 3, DejaVu fonts, and Python 3. The build links
+On Linux, install the [viewer dependencies](#terminal-viewer) plus pkg-config,
+FreeType, libpng, SQLite 3 development files, DejaVu fonts, and Python 3.
+On Debian or Ubuntu these additional packages are `pkg-config libfreetype6-dev
+libpng-dev libsqlite3-dev fonts-dejavu-core python3`. The build links
 `libsqlite3.so.0` by default. Override `SQLITE_LIBS` for a different library.
 The native server needs Pandoc and Typst on its `PATH` for graphical viewer
 output. The Docker image includes Pandoc 3.15 and Typst 0.15.1.
@@ -467,7 +666,8 @@ make serve
 ```
 
 `./settyp` runs locally without a server. `./settyp-web` serves the editor,
-MCP, and harness. `make serve` binds to `127.0.0.1:7980`. To run alongside
+MCP, and harness. It starts a bounded `openset-harness` worker for each
+harness request. `make serve` binds to `127.0.0.1:7980`. To run alongside
 Compose, use `./settyp-web 127.0.0.1:7981` and point the viewer at it with
 `./openset --url http://127.0.0.1:7981 --demo`.
 
@@ -529,6 +729,24 @@ $ {x + y | x in [1, 2], y in [10, 20]} $
   `intersection`, and `difference`. Domains must be finite lists or sets.
   Collections are capped at 100,000 elements. Overflow and division by zero
   raise errors.
+
+### Lambert W with integer arithmetic
+
+[Run the example](http://127.0.0.1:7980/?example=lambert) or execute
+`./settyp examples/lambert.typ`. The finite evaluator has no built-in
+exponential, real-valued solver, or complex branches. The [program](examples/lambert.typ)
+brackets the principal real solution of $w e^w=z$ for $0\le z\le 2$.
+Set `Z` to one billion times the input. For `Z = 1000000000`, the result
+`[567143, 567144, 1000000]` means $0.567143\le W_0(1)<0.567144$.
+
+The program searches a grid in thousandths, then refines the interval in
+millionths. It evaluates the degree-12 exponential series from the inside
+out with integer division. On $[0,1]$, rounding down at each step costs
+less than $\sum_{j=0}^{11}1/j!<3$ scaled units in total. The omitted tail
+costs at most $10^9 e/13!<1$ more. The two endpoint checks allow for those
+four units. If the grid is too close to a boundary to certify the interval,
+an assertion fails. OpenSet checks the finite arithmetic. The series bound
+and monotonicity of $w e^w$ on this interval are mathematical inputs.
 
 ### Finite proof checks
 

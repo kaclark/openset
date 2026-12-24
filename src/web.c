@@ -57,8 +57,8 @@ RunResult run_engine(const char *source, size_t source_len, RunMode mode) {
     close(pipefd[0]); dup2(pipefd[1], STDOUT_FILENO); dup2(pipefd[1], STDERR_FILENO); close(pipefd[1]);
     struct rlimit cpu = {.rlim_cur = 4, .rlim_max = 4}; setrlimit(RLIMIT_CPU, &cpu);
     struct rlimit memory = {.rlim_cur = 384 * 1048576, .rlim_max = 384 * 1048576}; setrlimit(RLIMIT_AS, &memory);
-    if (harness) execlp("python3", "python3", "-I", "tools/harness.py", source_path, (char *)NULL);
-    else if (model) execlp("python3", "python3", "tools/model_bridge.py", source_path, (char *)NULL);
+    if (harness) execl("./openset-harness", "openset-harness", source_path, (char *)NULL);
+    else if (model) execl("./openset-harness", "openset-harness", source_path, "--model", (char *)NULL);
     else if (image) execl("./settyp", "settyp", "--png", source_path, image_path, (char *)NULL);
     else if (typst) execl("./settyp", "settyp", "--export-typst", source_path, image_path, (char *)NULL);
     else if (mode == RUN_PROVE) execl("./settyp", "settyp", "--prove", source_path, (char *)NULL);
@@ -408,6 +408,7 @@ const char *example_file(fio_str_info_s slug) {
     {"network", "proofs/network.typ"}, {"forddefs", "proofs/ford.typ"},
     {"ford", "proofs/ford-fulkerson.typ"},
     {"binary", "examples/binary-search.typ"}, {"prune", "proofs/binary-search.typ"},
+    {"lambert", "examples/lambert.typ"},
   };
   for (size_t i = 0; i < sizeof(examples) / sizeof(examples[0]); ++i)
     if (slug.len == strlen(examples[i].slug) && !memcmp(slug.buf, examples[i].slug, slug.len))

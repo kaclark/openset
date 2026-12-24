@@ -1,7 +1,8 @@
 FROM debian:bookworm-slim AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential pkg-config libfreetype6-dev libpng-dev libsqlite3-0 python3 \
+    build-essential pkg-config libfreetype6-dev libpng-dev libsqlite3-dev python3 \
+    libjson-c-dev libcurl4-openssl-dev libssl-dev libpcre2-dev libreadline-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -45,12 +46,13 @@ ENV PYTHONDONTWRITEBYTECODE=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libfreetype6 libpng16-16 libsqlite3-0 fonts-dejavu-core python3 ca-certificates \
+    libjson-c5 libcurl4 libpcre2-8-0 libssl3 libreadline8 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 settyp \
     && useradd --system --uid 10001 --gid 10001 --home-dir /app settyp
 
 WORKDIR /app
-COPY --from=build /app/settyp /app/settyp-web ./
+COPY --from=build /app/settyp /app/settyp-web /app/openset-harness /app/openset ./
 COPY --from=build /app/third_party/mizar/ ./third_party/mizar/
 COPY web/ ./web/
 COPY --from=wasm /app/web/settyp-wasm.js /app/web/settyp-wasm.wasm ./web/
@@ -58,7 +60,8 @@ COPY examples/*.typ ./examples/
 COPY examples/catalog.json ./examples/
 COPY --from=typeset /bin-tools/pandoc /bin-tools/typst /usr/local/bin/
 COPY src/deduction.py src/mizar_bridge.py ./src/
-COPY tools/model_bridge.py tools/harness.py ./tools/
+COPY prompts/ ./prompts/
+COPY third_party/jetbrains-mono/ ./third_party/jetbrains-mono/
 COPY proofs/ ./proofs/
 RUN install -d -o 10001 -g 10001 /app/state
 USER 10001:10001

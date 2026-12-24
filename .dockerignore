@@ -13,3 +13,8 @@ README.md
 state/
 __pycache__/
 **/__pycache__/
+
+/.build/
+/config.mk
+/openset
+/openset-harness

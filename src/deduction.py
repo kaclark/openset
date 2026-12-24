@@ -633,6 +633,21 @@ def verify(source):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--json":
+        import hashlib
+        import json
+
+        source = sys.stdin.buffer.read(32769)
+        try:
+            results = Kernel().run(source.decode())
+            theorems = [r for r in results if r["kind"] == "theorem"]
+            imports = sorted({i for r in theorems for i in r["imports"]})
+            print(json.dumps(dict(id=hashlib.sha256(source).hexdigest(), imports=imports,
+                                  verdict="INHERITED" if imports else "PROVED",
+                                  theorems=[r["name"] for r in theorems], results=results)))
+        except ValueError as error:
+            print(json.dumps(dict(verdict="FAILED", error=str(error))))
+        sys.exit(0)
     try:
         if sys.argv[1] == "--body":
             source = "#proof\n" + sys.stdin.read(32769)

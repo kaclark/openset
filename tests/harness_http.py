@@ -23,6 +23,7 @@ def api(action, **options):
 def viewer(*args):
     env = os.environ.copy()
     env.pop("TMUX", None)
+    env.pop("OPENSET_FONT", None)
     return subprocess.check_output(["./openset", "--url", url, *args], env=env)
 
 
@@ -41,12 +42,46 @@ assert b"PROVED" in viewer("--check", "proofs/sets.typ")
 assert b"INHERITED" in viewer("--ford")
 plain = viewer("--graphics", "text", "--demo")
 assert b"\x1b" not in plain and b"\\subseteq" in plain
+catalog = api("fonts")
+assert catalog["font"] == catalog["default"] == "libertinus-serif"
+assert catalog["fonts"]["jetbrains-mono"] == "JetBrains Mono"
+assert b"JetBrains Mono  (current)" in viewer("--font", "JetBrains Mono", "--list-fonts")
+for invalid in (None, [], "/etc/passwd", 'bad")\n#read("x")'):
+    assert not api("render", markdown="hello", font=invalid)["ok"]
+assert not api("codex_prompt", prompt="hello", font="unknown")["ok"]
 if not (shutil.which("pandoc") and shutil.which("typst")):
     print("harness tests passed (graphics tests require Pandoc and Typst)")
     sys.exit(0)
 
 doc = api("render", markdown=r"Let $A\subseteq V$ and $x\in A$.", columns=72)
 assert "png" in doc and base64.b64decode(doc["png"]).startswith(b"\x89PNG"), doc.get("warning")
+sample = r"Let $A\subseteq V$ and $x\in A$."
+images = {key: api("render", markdown=sample, columns=72, font=key)["png"] for key in catalog["fonts"]}
+assert len(set(images.values())) == len(images) and doc["png"] == images[catalog["default"]]
+assert api("render", markdown=sample, columns=72, font="JetBrains Mono")["png"] == images["jetbrains-mono"]
+
+# Change fonts mid-conversation. The previous answer should be redrawn
+# exactly once, with no model call or second proof check.
+master, slave = os.openpty()
+try:
+    env = dict(os.environ, OPENSET_FONT="new-computer-modern", COLUMNS="73")
+    env.pop("TMUX", None)
+    os.write(master, b"/fonts\n/ford\n/font JetBrains Mono\n/fonts\n/quit\n")
+    output = subprocess.check_output(["./openset", "--url", url, "--graphics", "kitty"],
+                                     env=env, stdin=slave, timeout=15)
+    assert b"New Computer Modern  (current)" in output and b"JetBrains Mono  (current)" in output
+    assert output.count(b"INHERITED") == 1
+    packets = re.findall(rb"\x1b_G([^;]+);(.*?)\x1b\x5c", output)
+    pages = []
+    for header, data in packets:
+        if b"U=1" in header:
+            pages.append(b"")
+        pages[-1] += data
+    assert pages == [api("ford", font=font, columns=72)["png"].encode()
+                     for font in ("new-computer-modern", "jetbrains-mono")]
+finally:
+    os.close(slave)
+    os.close(master)
 assert "png" not in api("render", markdown="![secret](/etc/passwd)")
 message = (r"Let $x\in V\qquad x=x$." + "\n\n```openset\n#proof\n"
            "#theorem claim(x:V) = $ x == x $\nauto\nqed\n```\n\nThis proves $x=x$.")
@@ -62,6 +97,14 @@ pages = api("render", markdown=lesson, columns=106)
 assert "warning" not in pages and len(pages["parts"]) > 3
 assert pages["parts"][1]["language"] == "text"
 assert all("png" in part for index, part in enumerate(pages["parts"]) if index != 1)
+# Horizontal rules between proofs must not turn surrounding math into text.
+induction = ("# Strong induction\n\nAssume $P(k)$ for $k<n$.\n\n"
+             + "\n\n".join(f"---\n\n# Proof {n}\n\n" + "Use $P(n-1)$.\n\n" * 10
+                            for n in range(1, 4))
+             + "---\n\n# Conclusion\n\n$$P(n)$$")
+rendered = api("render", markdown=induction, font="jetbrains-mono", columns=106)
+assert "warning" not in rendered and all("png" in p for p in rendered["parts"])
+assert "".join(p["markdown"] for p in rendered["parts"]) == induction
 mixed = api("render", markdown=lesson + "\n\n```python\npass\n```\n\n![secret](/etc/passwd)")
 assert "warning" in mixed and "png" in mixed["parts"][0] and "png" not in mixed["parts"][-1]
 assert b"\x1b]1337;File=inline=1;" in viewer("--graphics", "iterm", "--ford")

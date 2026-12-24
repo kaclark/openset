@@ -4,3 +4,8 @@ third_party/mizar/mml.sqlite
 __pycache__/
 *.pyc
 state/
+
+/.build/
+/config.mk
+/openset
+/openset-harness

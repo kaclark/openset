@@ -4,6 +4,7 @@
   {"slug":"deduction","title":"Deductive proofs","description":"Symbolic steps, inference rules, and cited premises","category":"PROOFS"},
   {"slug":"symbolic","title":"Symbolic set proofs","description":"Set equality and predicate logic over arbitrary finite sets","category":"PROOFS"},
   {"slug":"binary","title":"Binary search","description":"Trace candidate indices for a present or absent target","category":"SETS"},
+  {"slug":"lambert","title":"Lambert W","description":"Bracket the real principal branch on a finite grid using integer arithmetic","category":"SETS"},
   {"slug":"prune","title":"Binary search invariant","description":"Prove every match survives a failed comparison","category":"PROOFS"},
   {"slug":"maxflow","title":"Max-flow min-cut","description":"A general proof by induction on edges with real capacities","category":"PROOFS"},
   {"slug":"ford","title":"Ford–Fulkerson","description":"Inherit termination and correctness from typed Mizar imports","category":"PROOFS"},
