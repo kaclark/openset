@@ -119,109 +119,104 @@ const char *clean(const char *s) {
 const char *paint(const char *s, enum Color c) {
   return color ? format("\033[38;2;%sm%s\033[0m", colors[c], s) : s;
 }
-void highlight(FILE *out, const char *s, bool code) {
-  const char *source = clean(s);
-  if (!color) {
+static void tokens(FILE *out, const char *s, Pattern scan, const enum Color *palette) {
+  size_t start = 0, m[2];
+  while (find(scan, s, start, m, 1)) {
+    size_t *v = pcre2_get_ovector_pointer(scan.data);
+    int group = 1;
+    while (v[2 * group] == PCRE2_UNSET)
+      group++;
+    fwrite(s + start, 1, m[0] - start, out);
+    fprintf(out, "\033[38;2;%sm%.*s\033[0m", colors[palette[group - 1]], (int)(m[1] - m[0]), s + m[0]);
+    start = m[1];
+  }
+  fputs(s + start, out);
+}
+
+/* Apply colors locally. Never interpret terminal escape sequences supplied
+ * by the article or the server. Scan whole blocks for multiline comments. */
+static void highlight_code(FILE *out, const char *source, const char *language) {
+  if (!color || eq(language, "text") || eq(language, "plaintext")) {
     fputs(source, out);
     return;
   }
-  Pattern syntax =
-      pattern("(//[^\\n]*|#[ \\t].*)|(\"(?:\\\\.|[^\"\\\\])*\"|'[^']*')|(#\\w+|\\b\\d+(?:\\.\\d+)?\\b)"
-              "|(\\b(?:intro|obtain|witness|inst|split|auto|qed|ext|induct|use|exact|have|in|not|or|and|if|"
-              "else|elif|then|end|while|for|return|def|let|const|function|import|from|break|continue|class|"
-              "true|false|True|False|Real|Set|Bool|V)\\b)"
-              "|(\\b\\w+(?=\\()|\\\\[a-zA-Z]+)|([=<>!+*/%$|:-]+)");
-  Pattern md = pattern("(\\x60[^\\x60]+\\x60)|(\\x24{1,2}[^$]+\\x24{1,2}|\\\\[a-zA-Z]+)|(^#{1,6} "
-                       ".+|\\*\\*[^*]+\\*\\*)|(^[-*] |\\b\\d+\\b)");
-  char *lines = slice(source, strlen(source)), *line;
-  while ((line = strsep(&lines, "\n"))) {
-    if (!strncmp(line + strspn(line, " \t"), "\x60\x60\x60", 3)) {
-      fputs(paint(line, GREY), out);
-      code = !code;
-    } else {
-      size_t start = 0, m[2];
-      Pattern scan = code ? syntax : md;
-      while (find(scan, line, start, m, 1)) {
-        size_t *v = pcre2_get_ovector_pointer(scan.data);
-        int group = 1;
-        while (v[2 * group] == PCRE2_UNSET)
-          group++;
-        enum Color palette[] = {code ? GREY : BLUE, MINT, GOLD, VIOLET, BLUE, RED};
-        fwrite(line + start, 1, m[0] - start, out);
-        fputs(paint(slice(line + m[0], m[1] - m[0]), palette[group - 1]), out);
-        start = m[1];
-      }
-      fputs(line + start, out);
-    }
-    if (lines) fputc('\n', out);
+  if (matches(language, "(?i)^(?:c|h|cpp|c\\+\\+|cxx|hpp|objectivec)$")) {
+    Pattern c = pattern(
+        "(?m)(//[^\\n]*|/\\*(?s:.*?)(?:\\*/|\\z))"
+        "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|<[^<>\\s]+\\.h>)"
+        "|(#[ \\t]*\\w+|\\b[A-Z][A-Z0-9_]+\\b)"
+        "|(\\b(?:if|else|switch|case|default|for|do|while|break|continue|return|goto|sizeof|typedef|"
+        "struct|enum|union|static|extern|inline|const|volatile|restrict|auto|class|public|private|"
+        "protected|using|template|typename|namespace|constexpr|new|delete|try|catch|throw)\\b)"
+        "|(\\b(?:void|bool|char|short|int|long|float|double|signed|unsigned|size_t|[a-zA-Z_]\\w*_t)\\b)"
+        "|(\\b[a-zA-Z_]\\w*(?=\\h*\\())"
+        "|(\\b(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\\d+(?:\\.\\d*)?(?:[eE][-+]?\\d+)?)[fFuUlL]*\\b)"
+        "|([=<>!+*/%&|^~?:-]+)");
+    tokens(out, source, c, (enum Color[]){GREY, MINT, GOLD, VIOLET, MINT, BLUE, GOLD, RED});
+    return;
   }
+  const char *comment = matches(language, "(?i)^(?:python|py|bash|sh|zsh|ruby|r|yaml)$") ? "#[^\\n]*" :
+                        matches(language, "(?i)^(?:mizar|miz)$") ? "::[^\\n]*" :
+                        matches(language, "(?i)^(?:sql|lua|haskell)$") ? "--[^\\n]*" : "//[^\\n]*|#\\h[^\\n]*";
+  Pattern syntax = pattern(format(
+      "(%s)|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*')|(#\\w+|\\b\\d+(?:\\.\\d+)?\\b)"
+      "|(\\b(?:intro|obtain|witness|inst|split|auto|qed|ext|induct|use|exact|have|in|not|or|and|if|"
+      "else|elif|then|end|while|for|return|def|let|const|function|import|from|break|continue|class|"
+      "true|false|True|False|Real|Set|Bool|V|as|with|raise|yield|try|except|None|async|await|var|"
+      "fn|pub|mut|func|package|type|struct|proof|theorem|thus|hence|assume|holds|by)\\b)"
+      "|(\\b\\w+(?=\\()|\\\\[a-zA-Z]+)|([=<>!+*/%%$|:-]+)", comment));
+  tokens(out, source, syntax, (enum Color[]){GREY, MINT, GOLD, VIOLET, BLUE, RED});
+}
+
+void highlight(FILE *out, const char *s, bool code) {
+  const char *source = clean(s);
+  if (!color || code) {
+    highlight_code(out, source, "");
+    return;
+  }
+  Pattern md = pattern("(?m)(\\x60[^\\x60\\n]+\\x60)|(\\x24{1,2}[^$\\n]+\\x24{1,2}|\\\\[a-zA-Z]+)"
+                       "|(^#{1,6} .+|\\*\\*[^*\\n]+\\*\\*)|(^[-*] |\\b\\d+\\b)");
+  enum Color palette[] = {BLUE, MINT, GOLD, VIOLET};
+  Pattern fence = pattern(CODE_FENCE);
+  size_t start = 0, m[6];
+  while (find(fence, source, start, m, 3)) {
+    tokens(out, slice(source + start, m[0] - start), md, palette);
+    fputs(paint(slice(source + m[0], m[4] - m[0]), GREY), out);
+    highlight_code(out, slice(source + m[4], m[5] - m[4]), slice(source + m[2], m[3] - m[2]));
+    fputs(paint(slice(source + m[5], m[1] - m[5]), GREY), out);
+    start = m[1];
+  }
+  tokens(out, source + start, md, palette);
 }
 double seconds(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return ts.tv_sec + ts.tv_nsec / 1e9;
 }
-static int rows;
-static double started;
+static bool active;
 void clear_activity(void) {
-  if (rows) {
-    fputs("\r\033[2K", stderr);
-    while (--rows)
-      fputs("\033[A\r\033[2K", stderr);
-    fflush(stderr);
-  }
+  if (!active) return;
+  fputs("\r\033[2K", stderr);
+  fflush(stderr);
+  active = false;
 }
-void activity(const char *stage, const char *preview) {
+void activity(const char *stage, size_t received) {
   if (!live) return;
-  static double last;
+  static double started, last;
   static const char *label;
   double now = seconds();
   if (!started || !stage) started = now;
   if (!stage) stage = "Preparing conversation";
-  if (!preview) preview = "";
-  if (label == stage && rows && now - last < .08) return;
+  if (active && label == stage && now - last < .25) return;
   last = now;
   label = stage;
   clear_activity();
-  int width = terminal_width() - 3;
-  if (width < 1) width = 1;
-  if (width > 512) width = 512;
-  fprintf(stderr, "%s", paint(format("%.*s", width, format("%4.1fs   %s", now - started, stage)), GOLD));
-  rows = 1;
-  size_t n = strlen(preview);
-  const char *tail = clean(preview + (n > (size_t)width * 5 ? n - width * 5 : 0));
-  char *lines = slice(tail, strlen(tail)), *line, *recent[3] = {0};
-  int used = 0;
-  while ((line = strsep(&lines, "\n"))) {
-    for (char *p = line; *p;) {
-      char *end = p;
-      int cells = 0;
-      while (*end) {
-        wchar_t c;
-        int step = mbtowc(&c, end, MB_CUR_MAX);
-        if (step <= 0) break;
-        if (c == '\t') *end = c = ' ';
-        cells += wcwidth(c);
-        if (cells > width) break;
-        end += step;
-      }
-      if (end == p) break;
-      recent[used++ % 3] = slice(p, end - p);
-      p = end;
-    }
-  }
-  struct winsize win = {0};
-  ioctl(1, TIOCGWINSZ, &win);
-  bool code = false;
-  for (const char *p = preview; (p = strstr(p, "\x60\x60\x60")); p += 3)
-    code = !code;
-  if (!win.ws_row || win.ws_row >= 6)
-    for (int i = used > 3 ? used - 3 : 0; i < used; i++) {
-      fputs("\n  ", stderr);
-      highlight(stderr, recent[i % 3], code);
-      rows++;
-    }
+  int width = terminal_width() - 1;
+  const char *size = received ? format("   %zu bytes received", received) : "";
+  const char *line = format("%4.1fs   %s%s", now - started, stage, size);
+  fputs(paint(format("%.*s", width, line), GOLD), stderr);
   fflush(stderr);
+  active = true;
 }
 
 /* Leading entries of Kitty's row/column diacritic table. Each graphics
@@ -302,24 +297,33 @@ static void report(Json check) {
   }
   if (get(check, "error")) puts(paint(clean(text(check, "error")), RED));
 }
-void display(Json result, int width) {
+static void missing_image(const char *markdown, bool wiki) {
+  if (wiki) {
+    if (graphics != TEXT) fputs("Could not display a section. Open the wiki link to read it.\n", stderr);
+    return;
+  }
+  highlight(stdout, markdown, false);
+  putchar('\n');
+}
+void display(Json result, int width, bool wiki) {
   if (get(result, "warning")) fprintf(stderr, "%s\n", paint(clean(text(result, "warning")), RED));
   Json parts = get(result, "parts");
   if (graphics != TEXT && count(parts)) {
     for (size_t i = 0; i < count(parts); i++) {
       Json p = at(parts, i);
+      if (wiki && yes(p, "fallback")) continue;
       if (get(p, "source")) {
-        highlight(stdout, text(p, "source"), !eq(text(p, "language"), "markdown"));
+        const char *language = text(p, "language");
+        if (eq(language, "markdown"))
+          highlight(stdout, text(p, "source"), false);
+        else
+          highlight_code(stdout, clean(text(p, "source")), language);
         putchar('\n');
-      } else if (!draw(text(p, "png"), width)) {
-        highlight(stdout, text(p, "markdown"), false);
-        putchar('\n');
-      }
+      } else if (!draw(text(p, "png"), width))
+        missing_image(text(p, "markdown"), wiki);
     }
-  } else if (get(result, "markdown") && !draw(text(result, "png"), width)) {
-    highlight(stdout, text(result, "markdown"), false);
-    putchar('\n');
-  }
+  } else if (get(result, "markdown") && !draw(text(result, "png"), width))
+    missing_image(text(result, "markdown"), wiki);
   if (get(result, "source")) {
     highlight(stdout, text(result, "source"), true);
     putchar('\n');

@@ -11,9 +11,9 @@ int columns(void);
 const char *clean(const char *s);
 const char *paint(const char *s, enum Color c);
 void highlight(FILE *out, const char *s, bool code);
-void display(Json result, int width);
-void activity(const char *stage, const char *preview);
+void display(Json result, int width, bool wiki);
+void activity(const char *stage, size_t received);
 void clear_activity(void);
 double seconds(void);
-const char *codex_answer(const char *prompt, const char **error);
+const char *codex_answer(const char *prompt, int timeout_seconds, const char **error);
 #endif

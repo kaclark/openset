@@ -1,5 +1,6 @@
 #ifndef SETTYP_WEB_H
 #define SETTYP_WEB_H
+#include "chat_limits.h"
 
 #define FIO_EXTERN
 #define FIO_HTTP

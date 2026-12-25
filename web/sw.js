@@ -1,4 +1,4 @@
-const CACHE = 'openset-shell-v18';
+const CACHE = 'openset-shell-v21';
 const SHELL = [
   '/', '/index.html', '/wiki.html', '/wiki.js', '/wiki.css', '/examples.html', '/theorems.html', '/agents.html',
   '/style.css', '/theme.js', '/pwa.js', '/app.js', '/examples.js', '/agents.js', '/agent-demos.json',

@@ -9,22 +9,27 @@ SQLITE_LIBS ?= -l:libsqlite3.so.0
 CHAT_LIBS = -ljson-c -lcurl -lpcre2-8 -lcrypto
 all: settyp settyp-web openset
 
-openset: src/viewer.c src/terminal.c src/codex.c src/viewer.h src/chat.c src/chat.h
+openset: src/viewer.c src/terminal.c src/codex.c src/viewer.h src/chat.c src/chat.h src/chat_limits.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(CHAT_LIBS) -lreadline -lm
 
-openset-harness: src/harness.c src/wiki.c src/typeset.c src/harness.h src/chat.c src/chat.h
+openset-harness: src/harness.c src/wiki.c src/typeset.c src/harness.h src/chat.c src/chat.h src/chat_limits.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(CHAT_LIBS) $(SQLITE_LIBS)
 
 settyp: src/settyp.c src/render.c src/render.h src/sqlite_abi.h
 	$(CC) $(CFLAGS) $(RENDER_CFLAGS) -o $@ src/settyp.c src/render.c $(RENDER_LIBS) $(SQLITE_LIBS)
 
-settyp-web: src/web.c src/web.h src/mcp.c src/sqlite_abi.h vendor/fio-stl.h settyp | openset-harness
+settyp-web: src/web.c src/web.h src/mcp.c src/chat_limits.h src/sqlite_abi.h vendor/fio-stl.h settyp | openset-harness
 	$(CC) $(CFLAGS) -pthread -isystem vendor -o $@ src/web.c src/mcp.c $(LDFLAGS) -lssl -lcrypto -lm $(SQLITE_LIBS)
 
 third_party/mizar/mml.sqlite: tools/build_mml_index.py third_party/mizar/manifest.json
 	python3 tools/build_mml_index.py
 
 mml-index: third_party/mizar/mml.sqlite
+
+diagraph: .build/typst-packages/preview/diagraph/0.3.8/graphviz_interface/diagraph.wasm
+
+.build/typst-packages/preview/diagraph/0.3.8/graphviz_interface/diagraph.wasm: tools/install-diagraph.sh
+	sh tools/install-diagraph.sh
 
 wasm: web/settyp-wasm.js
 
@@ -50,4 +55,4 @@ test-web: settyp-web openset mml-index
 clean:
 	rm -f settyp settyp-web openset openset-harness
 
-.PHONY: all test test-web clean serve mml-index wasm
+.PHONY: all test test-web clean serve mml-index wasm diagraph

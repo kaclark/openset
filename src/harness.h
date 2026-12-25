@@ -15,6 +15,7 @@ char *program(char **argv, const char *input, bool sandbox, size_t *length);
 char *pandoc(const char *input, const char *from, const char *to);
 const char *font_key(Json request);
 Json fonts(const char *key);
+char *graph_png(const char *dot, int columns);
 void render(Json result, Json request, const char *font, Json links);
 Json wiki(Json request, const char *action);
 Json page_by_id(const char *id);

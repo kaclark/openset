@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
 #include "viewer.h"
+#include <errno.h>
+#include <limits.h>
 #include <readline/readline.h>
 #include <readline/history.h>
 #include <signal.h>
@@ -9,6 +11,7 @@ static const char *url, *provider, *error;
 static char *font, *session, *question, *markdown, *page_id, *page_title;
 static Json answers, link_preview;
 static int width;
+static int codex_seconds = DEFAULT_CODEX_SECONDS;
 
 static void replace(char **dst, const char *s) {
   char *copy = s ? strdup(s) : NULL;
@@ -79,6 +82,37 @@ static void remember(const char *q, const char *md, bool save) {
     add(answers, pair);
   }
 }
+/* Fetch only more graphics. Never replay a model turn, proof, or wiki write
+ * to continue displaying an answer. Keep the full text even if a page fails. */
+static void display_reply(Json result, const char *id) {
+  display(result, width, id != NULL);
+  int next = json_object_get_int(get(result, "next_part"));
+  while (next > 0 && graphics != TEXT) {
+    void *mark = turn_mark();
+    Json args = object();
+    put(args, "markdown", get(result, "markdown"));
+    if (id) set(args, "wiki_id", id);
+    number(args, "part", next);
+    activity("Typesetting the next sections", 0);
+    Json batch = call("render", args);
+    clear_activity();
+    int cursor = json_object_get_int(get(batch, "next_part"));
+    if (!batch || (cursor && cursor <= next)) {
+      fprintf(stderr, "Could not load more images (%s). %s\n", error ? clean(error) : "invalid render cursor",
+              id ? "Open the wiki link to read the rest." : "Showing the full reply as Markdown.");
+      error = NULL;
+      if (!id) {
+        highlight(stdout, text(result, "markdown"), false);
+        putchar('\n');
+      }
+      release_since(mark);
+      break;
+    }
+    display(batch, width, id != NULL);
+    next = cursor;
+    release_since(mark);
+  }
+}
 static bool redraw(const char *md, const char *id) {
   if (graphics == TEXT) {
     highlight(stdout, md, false);
@@ -90,7 +124,7 @@ static bool redraw(const char *md, const char *id) {
   if (id) set(args, "wiki_id", id);
   Json reply = call("render", args);
   if (!reply) return false;
-  display(reply, width);
+  display_reply(reply, id);
   return true;
 }
 static void clear_preview(void) {
@@ -192,24 +226,24 @@ static void show_context(Json reply) {
 static Json ask(const char *prompt, const char *draft_source) {
   Json args = object();
   set(args, "prompt", prompt);
-  if (draft_source || page_id)
-    set(args, "wiki_id", draft_source ? draft_source : page_id);
+  const char *wiki_id = draft_source ? draft_source : page_id;
+  if (wiki_id)
+    set(args, "wiki_id", wiki_id);
   else if (session)
     set(args, "session", session);
-  activity(NULL, NULL);
+  activity(NULL, 0);
   Json result = NULL;
   if (eq(provider, "codex")) {
     Json prepared = call("codex_prompt", args);
     if (!prepared) return NULL;
     show_context(prepared);
-    const char *answer = codex_answer(text(prepared, "prompt"), &error);
+    const char *answer = codex_answer(text(prepared, "prompt"), codex_seconds, &error);
     if (!answer) return NULL;
     set(args, "markdown", answer);
     activity(graphics == TEXT ? "OpenSet is checking the reply"
-                              : "OpenSet is checking and typesetting the reply",
-             NULL);
+                              : "OpenSet is checking and typesetting the reply", 0);
     result = call("codex_reply", args);
-    if (!result) {
+    if (!result && !wiki_id) {
       clear_activity();
       highlight(stdout, answer, false);
       putchar('\n');
@@ -217,7 +251,7 @@ static Json ask(const char *prompt, const char *draft_source) {
     }
   } else {
     set(args, "token", env_or("OPENSET_MODEL_ACCESS_TOKEN", ""));
-    activity("Waiting for the server model", NULL);
+    activity("Waiting for the server model", 0);
     result = call("ask", args);
     if (result) show_context(result);
   }
@@ -225,7 +259,7 @@ static Json ask(const char *prompt, const char *draft_source) {
   if (result) {
     if (!page_id && get(result, "session")) replace(&session, text(result, "session"));
     if (!draft_source) remember(prompt, text(result, "markdown"), true);
-    display(result, width);
+    display_reply(result, wiki_id);
   }
   return result;
 }
@@ -261,7 +295,7 @@ static Json link_one(const char *source, const char *from, const char *term, con
 
 static bool scan_links(Json preview, Json args, bool outgoing) {
   Json rows = get(preview, "matches"), pages = get(preview, "pages");
-  activity(outgoing ? "Checking the article for outgoing links" : "Following links and backlinks", NULL);
+  activity(outgoing ? "Checking the article for outgoing links" : "Following links and backlinks", 0);
   do {
     void *mark = turn_mark();
     Json batch = tool(outgoing ? "find_wiki_outlinks" : "find_wiki_links", args);
@@ -289,7 +323,7 @@ static bool preview_links(const char *term, const char *title, const char *targe
   Json preview = object(), rows = array(), pages = object();
   put(preview, "matches", rows);
   put(preview, "pages", pages);
-  activity(NULL, NULL);
+  activity(NULL, 0);
   if (term) {
     Json args = object();
     set(args, "id", page_id);
@@ -462,8 +496,9 @@ static bool command(const char *action, const char *value) {
   Json args = object();
   if (eq(action, "check") || eq(action, "upload") || eq(action, "render")) {
     const char *path = !strncmp(value, "~/", 2) ? format("%s/%s", env_or("HOME", ""), value + 2) : value;
-    const char *source = read_text(path, 32768);
-    if (!source) return problem("Cannot read input. Choose a file up to 32768 bytes.");
+    int limit = eq(action, "render") ? MARKDOWN_LIMIT : 32768;
+    const char *source = read_text(path, limit);
+    if (!source) return problem(format("Cannot read input. Choose a file up to %d bytes.", limit));
     set(args, eq(action, "render") ? "markdown" : "source", source);
   } else if (eq(action, "get"))
     set(args, "id", value);
@@ -475,7 +510,7 @@ static bool command(const char *action, const char *value) {
     leave();
     remember(NULL, text(result, "markdown"), false);
   }
-  display(result, width);
+  display_reply(result, NULL);
   if (eq(action, "upload")) puts(paint(clean(text(result, "id")), BLUE));
   return true;
 }
@@ -517,10 +552,12 @@ static int finish_command(bool ok) {
 }
 static void usage(void) {
   puts("Usage: ./openset [--url URL] [--graphics auto|kitty|iterm|text] [--font NAME]\n"
-       "                 [--provider codex|server] [--ask QUESTION | --wiki [ID|TITLE] |\n"
+       "                 [--provider codex|server] [--codex-timeout SECONDS]\n"
+       "                 [--ask QUESTION | --wiki [ID|TITLE] |\n"
        "                  --demo | --ford | --binary | --list-fonts | --render FILE |\n"
        "                  --check FILE | --upload FILE | --list | --get ID]\n"
-       "Run without an action to ask questions or pipe Markdown on stdin.");
+       "Run without an action to ask questions or pipe Markdown on stdin.\n"
+       "Local Codex timeout defaults to 3600 seconds. Set OPENSET_CODEX_TIMEOUT or --codex-timeout.");
 }
 static int interact(void) {
   puts(paint("OpenSet   /binary  /demo  /ford  /fonts  /font NAME  /list  /get ID  /check FILE  /upload FILE "
@@ -551,6 +588,7 @@ int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
   url = env_or("OPENSET_URL", "http://127.0.0.1:7980");
   provider = env_or("OPENSET_PROVIDER", "codex");
+  const char *timeout = getenv("OPENSET_CODEX_TIMEOUT");
   const char *mode = "auto", *selection = env_or("OPENSET_FONT", NULL), *action = NULL, *value = "";
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
@@ -563,7 +601,8 @@ int main(int argc, char **argv) {
       return 2;
     }
     arg += 2;
-    if (eq(arg, "url") || eq(arg, "graphics") || eq(arg, "font") || eq(arg, "provider")) {
+    if (eq(arg, "url") || eq(arg, "graphics") || eq(arg, "font") || eq(arg, "provider") ||
+        eq(arg, "codex-timeout")) {
       if (++i >= argc) {
         usage();
         return 2;
@@ -574,6 +613,8 @@ int main(int argc, char **argv) {
         mode = argv[i];
       else if (eq(arg, "font"))
         selection = argv[i];
+      else if (eq(arg, "codex-timeout"))
+        timeout = argv[i];
       else
         provider = argv[i];
     } else {
@@ -595,6 +636,16 @@ int main(int argc, char **argv) {
         return 2;
       }
     }
+  }
+  if (timeout) {
+    char *end;
+    errno = 0;
+    long duration = strtol(timeout, &end, 10);
+    if (errno || *end || duration < 1 || duration > INT_MAX) {
+      fputs("Codex timeout must be a positive number of seconds.\n", stderr);
+      return 2;
+    }
+    codex_seconds = (int)duration;
   }
   if ((!eq(mode, "auto") && !eq(mode, "kitty") && !eq(mode, "text") && !eq(mode, "iterm")) ||
       (!eq(provider, "server") && !eq(provider, "codex"))) {

@@ -41,6 +41,8 @@ Json fonts(const char *key) {
 }
 
 char *pandoc(const char *input, const char *from, const char *to) {
+  /* The web reader uses Pandoc's token spans. The terminal keeps source
+   * selectable and sends only the surrounding prose to Typst. */
   char *args[] = {"pandoc",
                   "--sandbox",
                   "--wrap=none",
@@ -49,10 +51,46 @@ char *pandoc(const char *input, const char *from, const char *to) {
                   "-t",
                   (char *)to,
                   "--math-method=mathml",
-                  "--no-highlight",
-                  eq(to, "html5") ? NULL : "--fail-if-warnings",
+                  eq(to, "html5") ? NULL : "--no-highlight",
+                  "--fail-if-warnings",
                   NULL};
   return program(args, input, true, NULL);
+}
+
+static int page_width(int columns) {
+  int width = columns * 7;
+  return width < 330 ? 330 : width > 740 ? 740 : width;
+}
+static char *compile_png(const char *doc, char *flag, const char *directory) {
+  char *args[] = {"typst",    "compile", "--root", ".",   "-j", "1", "--ignore-system-fonts",
+                  "--format", "png",     "--ppi",  "144", "-",  "-", NULL,
+                  NULL,       NULL};
+  char path[4096];
+  if (directory) {
+    if (!realpath(directory, path)) return NULL;
+    args[13] = flag;
+    args[14] = path;
+  }
+  size_t n = 0;
+  char *png = program(args, doc, true, &n);
+  if (!png || n < 24 || memcmp(png, "\x89PNG\r\n\x1a\n", 8)) return NULL;
+  char *data = alloc_bytes(4 * ((n + 2) / 3) + 1);
+  EVP_EncodeBlock((unsigned char *)data, (unsigned char *)png, n);
+  return data;
+}
+
+#define PACKAGES ".build/typst-packages"
+char *graph_png(const char *dot, int columns) {
+  if (strlen(dot) > 8192 || !matches(dot, "(?is)^\\s*(?:strict\\s+)?(?:di)?graph\\b[^{}]*\\{.*\\}\\s*$") ||
+      access(PACKAGES "/preview/diagraph/0.3.8/graphviz_interface/diagraph.wasm", R_OK))
+    return NULL;
+  const char *layout = read_text("templates/graph.typ", 8192);
+  if (!layout) return NULL;
+  /* Only a quoted string enters the trusted template. DOT labels are
+   * literal text, including labels with dollar signs or Typst markup. */
+  const char *quoted = json_object_to_json_string_ext(string(dot), JSON_C_TO_STRING_NOSLASHESCAPE);
+  char *doc = format("#let page-width = %dpt\n#let source = %s\n%s", page_width(columns), quoted, layout);
+  return compile_png(doc, "--package-path", PACKAGES);
 }
 
 static char *typeset(const char *markdown, int columns, const char *key, Json links) {
@@ -70,7 +108,6 @@ static char *typeset(const char *markdown, int columns, const char *key, Json li
     ++i;
   const char *family = families[i].family;
   bool mono = strstr(key, "-mono") != NULL;
-  int width = columns * 7;
   char *theme =
       format("#set page(width: %dpt, height: auto, margin: (x: 15pt, y: 13pt), fill: none)\n"
              "#let divider() = line(length: 100%%, stroke: 0.65pt + rgb(\"567086\"))\n"
@@ -83,10 +120,7 @@ static char *typeset(const char *markdown, int columns, const char *key, Json li
              "#show raw: set text(font: \"%s\", fill: rgb(\"b4cbff\"))\n"
              "#show math.equation: set text(font: \"New Computer Modern Math\", fill: rgb(\"88e4cd\"))\n"
              "#show math.equation.where(block: true): set text(size: 15pt)\n",
-             width < 330   ? 330
-             : width > 740 ? 740
-                           : width,
-             family, mono ? "11.5" : "13", mono ? family : "DejaVu Sans Mono");
+             page_width(columns), family, mono ? "11.5" : "13", mono ? family : "DejaVu Sans Mono");
   char *doc = alloc_bytes(strlen(theme) + 2 * strlen(markup) + 1);
   char *p = stpcpy(doc, theme);
   for (const char *q = markup; *q;) {
@@ -96,21 +130,7 @@ static char *typeset(const char *markdown, int columns, const char *key, Json li
     } else
       *p++ = *q++;
   }
-  char *args[] = {"typst",    "compile", "--root", ".",   "-j", "1", "--ignore-system-fonts",
-                  "--format", "png",     "--ppi",  "144", "-",  "-", NULL,
-                  NULL,       NULL};
-  char path[4096];
-  if (families[i].folder) {
-    if (!realpath(families[i].folder, path)) return NULL;
-    args[13] = "--font-path";
-    args[14] = path;
-  }
-  size_t n = 0;
-  char *png = program(args, doc, true, &n);
-  if (!png || n < 24 || memcmp(png, "\x89PNG\r\n\x1a\n", 8)) return NULL;
-  char *data = alloc_bytes(4 * ((n + 2) / 3) + 1);
-  EVP_EncodeBlock((unsigned char *)data, (unsigned char *)png, n);
-  return data;
+  return compile_png(doc, "--font-path", families[i].folder);
 }
 static void prose(Json parts, const char *s) {
   const char *start = s;
@@ -152,34 +172,78 @@ void render(Json result, Json request, const char *font, Json links) {
   }
   Json parts = array();
   const char *s = text(result, "markdown");
-  Pattern fence = pattern("(?ms)^\\x60{3}([\\w.+-]*)[ \\t]*\\n(.*?)^\\x60{3}[ \\t]*$");
+  Pattern fence = pattern(CODE_FENCE);
   size_t start = 0, m[6];
   while (find(fence, s, start, m, 3)) {
     prose(parts, slice(s + start, m[0] - start));
     Json part = object();
-    set(part, "language", slice(s + m[2], m[3] - m[2]));
-    set(part, "source", slice(s + m[4], m[5] - m[4]));
+    const char *lang = slice(s + m[2], m[3] - m[2]);
+    const char *body = slice(s + m[4], m[5] - m[4]);
+    if (!strcasecmp(lang, "dot") || !strcasecmp(lang, "graphviz"))
+      set(part, "dot", body);
+    else {
+      set(part, "language", lang);
+      set(part, "source", body);
+    }
     add(parts, part);
     start = m[1];
   }
   prose(parts, s + start);
-  for (size_t i = 0; i < count(parts); i++) {
+  /* The Markdown stays intact for verification and storage. Bound the PNG
+   * payload and the number of compiler invocations in a single HTTP worker.
+   * The next request resumes on an existing prose or code block boundary. */
+  size_t first = 0;
+  if (has(request, "part")) {
+    Json cursor = get(request, "part");
+    if (!is(cursor, json_type_int) || json_object_get_int64(cursor) < 0 ||
+        json_object_get_uint64(cursor) >= count(parts))
+      fail("Invalid render part");
+    first = json_object_get_uint64(cursor);
+  }
+  Json batch = array();
+  size_t bytes = 0, images = 0;
+  size_t batch_size = strlen(s) > 16000 ? 10 : 24;
+  for (size_t i = first; i < count(parts); i++) {
     Json part = at(parts, i);
-    if (!get(part, "markdown")) continue;
+    if (get(part, "source")) {
+      add(batch, part);
+      continue;
+    }
+    if (images >= batch_size || bytes >= 5 * 1024 * 1024) {
+      number(result, "next_part", i);
+      break;
+    }
     void *mark = turn_mark();
-    char *data = typeset(text(part, "markdown"), columns, font, links);
-    if (data)
+    bool diagram = has(part, "dot");
+    char *data = diagram ? graph_png(text(part, "dot"), columns)
+                         : typeset(text(part, "markdown"), columns, font, links);
+    if (diagram) json_object_object_del(part, "dot");
+    images++;
+    if (data) {
+      bytes += strlen(data);
+      if (images > 1 && bytes > 6 * 1024 * 1024) {
+        number(result, "next_part", i);
+        release_since(mark);
+        break;
+      }
       set(part, "png", data);
-    else {
-      set(result, "warning", "Could not typeset a section. Showing its Markdown.");
+    } else if (diagram) {
+      set(result, "warning", "Could not render a Graphviz diagram.");
+      set_bool(part, "fallback", true);
+      set(part, "language", "text");
+      set(part, "source", "[Diagram unavailable]");
+    } else {
+      set(result, "warning", "Could not typeset a section.");
+      set_bool(part, "fallback", true);
       put(part, "source", get(part, "markdown"));
       json_object_object_del(part, "markdown");
       set(part, "language", "markdown");
     }
+    add(batch, part);
     release_since(mark);
   }
-  if (count(parts) == 1 && get(at(parts, 0), "png"))
-    put(result, "png", get(at(parts, 0), "png"));
+  if (!first && !has(result, "next_part") && count(batch) == 1 && get(at(batch, 0), "png"))
+    put(result, "png", get(at(batch, 0), "png"));
   else
-    put(result, "parts", parts);
+    put(result, "parts", batch);
 }

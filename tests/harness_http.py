@@ -4,9 +4,11 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import zlib
 from urllib.request import Request, urlopen
@@ -83,6 +85,24 @@ finally:
     os.close(slave)
     os.close(master)
 assert "png" not in api("render", markdown="![secret](/etc/passwd)")
+assert "png" in api("render", markdown="Call `Array#sort` to order $n$ items.")
+assert not api("graph", dot="graph {" + "a" * 8192 + "}")["ok"]
+assert not api("graph", dot="graph { a -- }")["ok"]
+if Path(".build/typst-packages").is_dir():
+    dot = 'graph "Two components" { 1 -- 2 -- 3; 4 }'
+    png = api("graph", dot=dot)["png"]
+    assert base64.b64decode(png)[24:26] == b"\x08\x06"
+    diagram = "```dot\n" + dot + "\n```"
+    assert api("render", markdown=diagram, columns=100)["png"] == png
+    assert "png" in api("graph", dot='digraph { a -> b [label="#literal $5"] }')
+    article = "A path and an isolated vertex.\n\n" + diagram + "\n\n```c\nint n = 4;\n```"
+    entry = api("wiki_publish", title="Graph figures", question="Which vertices connect?", markdown=article)
+    stream = viewer("--graphics", "kitty", "--wiki", entry["id"])
+    assert stream.count(b"a=T,U=1") == 2 and b"int n = 4;" in stream and b"1 -- 2" not in stream
+    assert api("wiki_get", id=entry["id"])["markdown"] == article
+    assert "png" in api("render", markdown=diagram.replace("```dot", "```graphviz"))
+    assert "Graphviz" in api("codex_prompt", wiki_id=entry["id"], prompt="More?")["prompt"]
+    assert "Graphviz" in api("render", markdown="```dot\ngraph { a -- }\n```")["warning"]
 message = (r"Let $x\in V\qquad x=x$." + "\n\n```openset\n#proof\n"
            "#theorem claim(x:V) = $ x == x $\nauto\nqed\n```\n\nThis proves $x=x$.")
 chat = api("codex_reply", prompt="Prove reflexivity", markdown=message)
@@ -90,6 +110,50 @@ assert chat["check"]["verdict"] == "PROVED" and chat["markdown"] == message
 assert ["png" in part for part in chat["parts"]] == [True, False, True]
 assert chat["parts"][1]["source"].startswith("#proof\n#theorem claim")
 assert chat["parts"][1]["language"] == "openset"
+
+# Both wiki entries and follow-ups retain their raw code. Only the browser
+# version gets Pandoc markup, and terminal colors come from the local viewer.
+source = ('#include <stdio.h>\n/* two\n   lines */\n'
+          'double square(double x) {\n    return x * x;\n}\n')
+fence = "\x60" * 3
+body = "Test $x^2$.\n\n" + fence + "c\n" + source + fence
+example = api("wiki_publish", title="Code samples", question="Show code", markdown=body)
+more = fence + 'python\nprint("<script>alert(1)</script>")\n' + fence
+assert api("wiki_append", id=example["id"], question="Python?", markdown=more)["ok"]
+web = api("wiki_get", id=example["id"], format="web")
+assert web["markdown"] == body and web["followups"][0]["markdown"] == more
+assert '<math' in web["html"] and 'class="sourceCode c"' in web["html"]
+assert '<span class="dt">double</span>' in web["html"] and '<span class="cf">return</span>' in web["html"]
+python_html = web["followups"][0]["html"]
+assert 'class="sourceCode python"' in python_html and '<script>' not in python_html
+assert "language tag" in api("codex_prompt", wiki_id=example["id"], prompt="More code?")["prompt"]
+part = api("render", markdown=body)["parts"][-1]
+assert part == {"language": "c", "source": source}
+assert source.encode() in viewer("--graphics", "text", "--wiki", example["id"])
+for mode in ("text", "kitty"):
+    master, slave = os.openpty()
+    env = dict(os.environ, TERM="xterm-kitty", COLUMNS="76")
+    env.pop("TMUX", None)
+    env.pop("NO_COLOR", None)
+    try:
+        proc = subprocess.Popen(["./openset", "--url", url, "--graphics", mode, "--wiki", example["id"]],
+                                env=env, stdout=slave, stderr=subprocess.PIPE)
+        data = bytearray()
+        deadline = time.monotonic() + 15
+        while proc.poll() is None and time.monotonic() < deadline:
+            if select.select([master], [], [], .1)[0]:
+                data.extend(os.read(master, 65536))
+        assert proc.wait(timeout=1) == 0 and not proc.stderr.read()
+        while select.select([master], [], [], 0)[0]:
+            data.extend(os.read(master, 65536))
+        data = data.replace(b"\r\n", b"\n")
+        for token in (b"#include", b"double", b"square", b"return", b"/* two\n   lines */"):
+            assert re.search(rb"\x1b\[38;2;[\d;]+m" + re.escape(token) + rb"\x1b\[0m", data), token
+        assert source.encode() in re.sub(rb"\x1b\[[\d;]*m", b"", data)
+        assert (b"a=T,U=1" in data) == (mode == "kitty")
+    finally:
+        os.close(slave)
+        os.close(master)
 # A real binary search answer combined quotes, boxed math, and pseudocode.
 lesson = ("> The target lies in $C$.\n\n```text\nwhile left <= right:\n    return mid\n```\n\n"
           + "The candidate set shrinks.\n\n" * 70 + r"$$\boxed{O(\log n)}$$")
@@ -97,6 +161,24 @@ pages = api("render", markdown=lesson, columns=106)
 assert "warning" not in pages and len(pages["parts"]) > 3
 assert pages["parts"][1]["language"] == "text"
 assert all("png" in part for index, part in enumerate(pages["parts"]) if index != 1)
+# Longer answers can span several bounded image responses. Keep every code
+# block in order, and resume on exactly the first unrendered part.
+long_doc = "\n\n".join(f"Example {i} with $x$.\n\n{fence}text\nline {i} " + "x" * 1500 + "\n" + fence
+                       for i in range(12))
+batch = api("render", markdown=long_doc)
+assert 0 < batch["next_part"] < 24
+rest = api("render", markdown=long_doc, part=batch["next_part"])
+assert "next_part" not in rest
+combined = batch["parts"] + rest["parts"]
+assert len(combined) == 24 and all("png" in p for p in combined[::2])
+assert all(p["source"].startswith(f"line {i} ") for i, p in enumerate(combined[1::2]))
+for cursor in (-1, 24, "1"):
+    assert not api("render", markdown=long_doc, part=cursor)["ok"]
+with tempfile.NamedTemporaryFile("w") as doc_file:
+    doc_file.write(long_doc)
+    doc_file.flush()
+    stream = viewer("--graphics", "kitty", "--render", doc_file.name)
+    assert stream.count(b"a=T,U=1") == 12 and stream.count(b"line 11 ") == 1
 # Horizontal rules between proofs must not turn surrounding math into text.
 induction = ("# Strong induction\n\nAssume $P(k)$ for $k<n$.\n\n"
              + "\n\n".join(f"---\n\n# Proof {n}\n\n" + "Use $P(n-1)$.\n\n" * 10
@@ -107,6 +189,12 @@ assert "warning" not in rendered and all("png" in p for p in rendered["parts"])
 assert "".join(p["markdown"] for p in rendered["parts"]) == induction
 mixed = api("render", markdown=lesson + "\n\n```python\npass\n```\n\n![secret](/etc/passwd)")
 assert "warning" in mixed and "png" in mixed["parts"][0] and "png" not in mixed["parts"][-1]
+assert mixed["parts"][-1]["fallback"]
+unrenderable = "![unrenderable](/etc/passwd)\n\n```markdown\n# Example\n```\n\nVisible $x$."
+page = api("wiki_publish", title="Render fallback", question="What happens?", markdown=unrenderable)
+stream = viewer("--graphics", "kitty", "--wiki", page["id"])
+assert b"unrenderable" not in stream and b"# Example" in stream and b"a=T,U=1" in stream
+assert api("wiki_get", id=page["id"])["markdown"] == unrenderable
 assert b"\x1b]1337;File=inline=1;" in viewer("--graphics", "iterm", "--ford")
 graphics = viewer("--graphics", "kitty", "--demo")
 packets = re.findall(rb"\x1b_G([^;]+);(.*?)\x1b\x5c", graphics)

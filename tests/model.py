@@ -32,6 +32,8 @@ class Provider(BaseHTTPRequestHandler):
         if "inline LaTeX" in body["messages"][0]["content"]:
             formula = "False" if body["messages"][-1]["content"] == "wrong" else "x == x"
             source = f"Claim about $x$.\n\n\x60\x60\x60openset\n#proof\n#theorem claim(x:V) = $ {formula} $\nauto\nqed\n\x60\x60\x60"
+        if body["messages"][-1]["content"] == "Long server reply":
+            source = "long " * 20000
         response = {"message": {"content": source}} if self.path == "/ollama" else {"choices": [{"message": {"content": source}}]}
         data = json.dumps(response).encode()
         self.send_response(200)
@@ -51,7 +53,7 @@ def request(url, payload=None):
 
 
 def live_chat(viewer, env, folder):
-    """Hold the fake reply open until the viewer has drawn its partial text."""
+    """Hold the fake reply open until progress updates without printing the draft."""
     gate = Path(folder) / "gate"
     master, slave = os.openpty()
     env = dict(env, TERM="xterm-256color", GATE=str(gate))
@@ -59,7 +61,7 @@ def live_chat(viewer, env, folder):
     proc = subprocess.Popen(viewer + ["--ask", "$(echo probe)"], env=env, stdout=slave, stderr=slave)
     data = b""
     try:
-        while b"Streaming" not in data:
+        while b"bytes received" not in data:
             assert select.select([master], [], [], 4)[0], data[-200:]
             data += os.read(master, 8192)
         assert b"Checking" in data and b"Codex is answering" in data
@@ -69,6 +71,7 @@ def live_chat(viewer, env, folder):
             assert select.select([master], [], [], 4)[0], data[-200:]
             data += os.read(master, 8192)
         assert proc.wait(timeout=4) == 0
+        assert b"Streaming" not in data and data.count(b"Local ") == 1
         assert b"\x1b]52" not in data and b"private log" not in data and b"\x1b[?1049" not in data
         assert b"\x1b[38;2;244;200;135m#theorem" in data and b"\x1b[38;2;136;228;205mPROVED" in data
     finally:
@@ -124,6 +127,7 @@ def viewer_chat(base, env, folder, server_session):
     """Exercise both routes without using the developer's login or network."""
     env = env.copy()
     env.pop("OPENSET_PROVIDER", None)
+    env.pop("OPENSET_CODEX_TIMEOUT", None)
     env.pop("TMUX", None)
     env["PATH"] = folder + os.pathsep + env["PATH"]
     fake = Path(folder) / "codex"
@@ -162,6 +166,16 @@ assert "inline LaTeX" in prompt and "test-access" not in prompt
 print("private log", file=sys.stderr)
 print("private log", flush=True)
 event("turn/started")
+if os.getenv("FAKE_DELAY"):
+    time.sleep(float(os.environ["FAKE_DELAY"]))
+if os.getenv("LONG_REPLY"):
+    text = "0123456789abcdef" * 8192
+    event("item/started", item=dict(type="agentMessage", id="3", phase="final_answer"))
+    for i in range(0, len(text), 8192):
+        event("item/agentMessage/delta", itemId="3", delta=text[i:i+8192])
+    event("item/completed", item=dict(type="agentMessage", id="3", phase="final_answer"))
+    event("turn/completed", turn=dict(status="completed"))
+    sys.exit(0)
 if "$(echo probe)" not in prompt:
     event("turn/completed", turn=dict(status="failed"))
     sys.exit(1)
@@ -185,6 +199,20 @@ event("turn/completed", turn=dict(status="completed"))
 ''')
     fake.chmod(0o700)
     viewer = ["./openset", "--url", base, "--graphics", "text"]
+    for invalid in ("0", "-1", "30m", "999999999999999999999"):
+        bad = subprocess.run(viewer + ["--codex-timeout", invalid, "--ask", "x"], env=env,
+                             capture_output=True, text=True)
+        assert bad.returncode == 2 and "positive number" in bad.stderr
+    slow = dict(env, OPENSET_CODEX_TIMEOUT="1", FAKE_DELAY="1.7")
+    aborted = subprocess.run(viewer + ["--ask", "$(echo probe)"], env=slow, capture_output=True,
+                             text=True, timeout=6)
+    assert aborted.returncode == 1 and "timed out after 1 second." in aborted.stderr, aborted
+    resumed = subprocess.run(viewer + ["--codex-timeout", "1800", "--ask", "$(echo probe)"], env=slow,
+                             capture_output=True, text=True, timeout=7, check=True)
+    assert "PROVED  local" in resumed.stdout
+    large = subprocess.run(viewer + ["--ask", "Long report"], env=dict(env, LONG_REPLY="1"),
+                           capture_output=True, text=True, timeout=10, check=True)
+    assert large.stdout.rstrip() == "0123456789abcdef" * 8192 and not large.stderr
     calls = len(Provider.calls)
     result = subprocess.run(viewer + ["--ask", "$(echo probe)"], env=env, capture_output=True, text=True)
     assert result.returncode == 0 and "OpenSet  PROVED  local" in result.stdout, result
@@ -206,7 +234,7 @@ event("turn/completed", turn=dict(status="completed"))
     assert "first question" in follow and "FAILED" in follow and "try again" in follow
     assert "first question" not in request(url, local)["prompt"]
     assert not request(url, dict(local, action="ask", session=session, token="test-access"))["ok"]
-    assert not request(url, dict(turn, markdown="a" * 16001))["ok"]
+    assert not request(url, dict(turn, markdown="a" * 131073))["ok"]
     assert len(Provider.calls) == calls
     result = subprocess.run(viewer + ["--provider", "server", "--ask", "retry"], env=env,
                             capture_output=True, text=True, check=True)
@@ -233,6 +261,20 @@ event("turn/completed", turn=dict(status="completed"))
     assert "session" not in page and "verifier" not in page["markdown"]
     opened = subprocess.run(viewer + ["--wiki", page["id"]], env=env, capture_output=True, text=True, check=True)
     assert page["markdown"] in opened.stdout
+    if shutil.which("pandoc") and shutil.which("typst"):
+        master, slave = os.openpty()
+        try:
+            os.write(master, ("/wiki " + page["id"] + "\nAnother $(echo probe)\n/quit\n").encode())
+            output = subprocess.run(viewer[:3] + ["--graphics", "kitty"], env=env, stdin=slave,
+                                    capture_output=True, timeout=15, check=True)
+        finally:
+            os.close(slave)
+            os.close(master)
+        assert b"Local $x$" not in output.stdout and b"Streaming" not in output.stdout
+        assert output.stdout.count(b"a=T,U=1") == 2 and output.stdout.count(b"Added to ") == 1
+        assert output.stdout.count(b"#theorem local") == 2
+        updated = request(url, dict(action="wiki_get", id=page["id"]))
+        assert [entry["markdown"] for entry in updated["followups"]] == [page["markdown"]]
     if shutil.which("pandoc"):
         wiki_conversation(viewer, env, url)
 
@@ -261,6 +303,9 @@ def wiki_conversation(viewer, env, url):
     assert "Open a wiki page first" in chat.stderr, chat
     assert chat.stdout.count("Linked from Lambert W Function to Holomorphic") == 2, chat
     assert "Added to Lambert W Function" in chat.stdout and "Shared wiki" in chat.stdout
+    # In text mode only the two private replies and the explicit wiki read
+    # print the model text. Creating the linked page and appending do not.
+    assert chat.stdout.count("Claim about") == 3
     calls = [body["messages"] for _, body, _ in Provider.calls[before:]]
     assert len(calls) == 4 and calls[2][-1]["content"] == prompt
     assert all(original["markdown"] in [msg["content"] for msg in messages] and "private question" not in str(messages)
@@ -432,6 +477,8 @@ def main():
                                     text=True, capture_output=True, check=True)
         assert json.loads(bridge.stdout)["ok"] and Provider.calls[-1][0] == "/ollama"
         opts = dict(action="ask", token="test-access", graphics=False)
+        large = request(f"{base}/api/harness", dict(**opts, prompt="Long server reply"))
+        assert large["ok"] and large["markdown"] == ("long " * 20000).strip()
         wrong = request(f"{base}/api/harness", dict(**opts, prompt="wrong"))
         assert wrong["check"]["verdict"] == "FAILED", wrong
         good = request(f"{base}/api/harness", dict(**opts, prompt="retry", session=wrong["session"]))

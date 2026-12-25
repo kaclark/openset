@@ -46,7 +46,8 @@ static void send_event(FILE *out, const char *method, int id, Json params) {
 typedef struct {
   const char *directory, *prompt, *error, *stage;
   FILE *out;
-  char *preview, *answer;
+  char *buffer, *answer;
+  size_t buffered;
   bool done;
 } Stream;
 
@@ -59,8 +60,9 @@ static void note(const char *label, const char *value) {
 }
 static void stage(Stream *s, const char *label) {
   s->stage = label;
-  *s->preview = 0;
-  activity(label, NULL);
+  s->buffered = 0;
+  *s->buffer = 0;
+  activity(label, 0);
 }
 static void message(Stream *s, Json event) {
   if (!event) return;
@@ -110,23 +112,23 @@ static void message(Stream *s, Json event) {
       stage(s, "Codex is working");
   } else if (eq(method, "item/agentMessage/delta")) {
     const char *delta = text(params, "delta");
-    size_t n = strlen(s->preview), d = strlen(delta);
-    if (d > 65536 - n) {
-      s->error = "Codex answer too large";
+    size_t d = strlen(delta);
+    if (d > MARKDOWN_LIMIT - s->buffered) {
+      s->error = "Codex reply exceeds the 128 KiB limit";
       return;
     }
-    memcpy(s->preview + n, delta, d + 1);
-    activity(s->stage, s->preview);
+    memcpy(s->buffer + s->buffered, delta, d + 1);
+    s->buffered += d;
   } else if (eq(method, "item/completed") && eq(type, "agentMessage")) {
     const char *value = text(item, "text");
-    if (!*value) value = s->preview;
+    if (!*value) value = s->buffer;
     if (eq(text(item, "phase"), "commentary")) {
       note("Codex", value);
       stage(s, "Codex is working");
     } else {
       value = trim(value);
-      if (strlen(value) > 65536) {
-        s->error = "Codex answer too large";
+      if (strlen(value) > MARKDOWN_LIMIT) {
+        s->error = "Codex reply exceeds the 128 KiB limit";
         return;
       }
       strcpy(s->answer, value);
@@ -142,15 +144,16 @@ static void message(Stream *s, Json event) {
       s->done = true;
   }
 }
-static void stream(Stream *s, int fd) {
+static void stream(Stream *s, int fd, int timeout_seconds) {
   stage(s, "Starting Codex");
   send_event(s->out, "initialize", 1, parse("{\"clientInfo\":{\"name\":\"openset\",\"version\":\"1.0.0\"}}"));
-  double deadline = seconds() + 180;
+  double deadline = seconds() + timeout_seconds;
   size_t cap = 8 * 1024 * 1024, n = 0;
   char *buf = alloc_bytes(cap + 1);
   while (!s->done && !s->error && !cancelled) {
     if (seconds() >= deadline) {
-      s->error = "Codex timed out after 180 seconds";
+      s->error = format("Codex timed out after %d second%s. Increase --codex-timeout SECONDS to allow more time.",
+                        timeout_seconds, timeout_seconds == 1 ? "" : "s");
       break;
     }
     if (n == cap) {
@@ -161,7 +164,7 @@ static void stream(Stream *s, int fd) {
     int ready = poll(&p, 1, 120);
     if (ready < 0 && errno == EINTR) continue;
     void *mark = turn_mark();
-    activity(s->stage, s->preview);
+    activity(s->stage, s->buffered);
     release_since(mark);
     if (!ready) continue;
     ssize_t r = read(fd, buf + n, cap - n);
@@ -181,7 +184,7 @@ static void stream(Stream *s, int fd) {
     memmove(buf, start, n);
   }
 }
-const char *codex_answer(const char *prompt, const char **error) {
+const char *codex_answer(const char *prompt, int timeout_seconds, const char **error) {
   char directory[] = "/tmp/openset-chat-XXXXXX";
   int input[2], output[2];
   *error = "Could not start Codex";
@@ -211,9 +214,9 @@ const char *codex_answer(const char *prompt, const char **error) {
   Stream state = {.out = out,
                   .directory = directory,
                   .prompt = prompt,
-                  .answer = alloc_bytes(65537),
-                  .preview = alloc_bytes(65537)};
-  if (pid > 0 && out) stream(&state, output[0]);
+                  .answer = alloc_bytes(MARKDOWN_LIMIT + 1),
+                  .buffer = alloc_bytes(MARKDOWN_LIMIT + 1)};
+  if (pid > 0 && out) stream(&state, output[0], timeout_seconds);
   if (out)
     fclose(out);
   else

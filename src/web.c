@@ -424,7 +424,7 @@ static void on_http(fio_http_s *h) {
   if (fio_http_method_is_post(h) && path_is(h, "/api/harness")) {
     if (!origin_allowed(h)) { send_error(h, 403, "Origin is not allowed"); return; }
     size_t len = fio_http_body_length(h);
-    if (!len || len > REQUEST_LIMIT) { send_error(h, 413, "Invalid harness request size"); return; }
+    if (!len || len > CHAT_REQUEST_LIMIT) { send_error(h, 413, "Invalid harness request size"); return; }
     fio_http_body_seek(h, 0);
     fio_str_info_s body = fio_http_body_read(h, len);
     RunResult run = run_engine(body.buf, body.len, RUN_HARNESS);
@@ -562,7 +562,7 @@ int main(int argc, char **argv) {
       .on_open = ws_open,
       .on_message = ws_message,
       .public_folder = FIO_STR_INFO1("web"),
-      .max_body_size = REQUEST_LIMIT,
+      .max_body_size = CHAT_REQUEST_LIMIT,
       .ws_max_msg_size = REQUEST_LIMIT,
       .queue = &request_queue,
       .log = 0);

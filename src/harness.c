@@ -144,6 +144,8 @@ char *program(char **argv, const char *input, bool sandbox, size_t *length) {
 }
 
 static Json check(const char *source, bool optional) {
+  if (optional && strlen(source) > 32768)
+    return parse("{\"verdict\":\"FAILED\",\"error\":\"Proof exceeds the 32768 byte limit\"}");
   char *args[] = {"python3", "-I", "src/deduction.py", "--json", NULL};
   Json report = parse(program(args, source, false, NULL));
   if (!report) fail("Proof checker failed");
@@ -190,7 +192,7 @@ static Json message(const char *role, const char *content) {
   set(m, "content", content);
   return m;
 }
-static const char *complete(Json messages, Json request) {
+static const char *complete(Json messages, Json request, bool program) {
   const char *url = env_or("OPENSET_MODEL_URL", ""), *model = env_or("OPENSET_MODEL_NAME", "");
   const char *access = env_or("OPENSET_MODEL_ACCESS_TOKEN", ""), *token = text(request, "token");
   if (!*url || !*model || !*access) fail("Model connector is not configured");
@@ -201,11 +203,13 @@ static const char *complete(Json messages, Json request) {
   set_bool(body, "stream", false);
   put(body, "messages", messages);
   const char *error = NULL;
-  Json data = post_json(url, body, getenv("OPENSET_MODEL_API_KEY"), false, 65536, 18, &error);
+  Json data = post_json(url, body, getenv("OPENSET_MODEL_API_KEY"), false, program ? 65536 : CHAT_REQUEST_LIMIT, 18, &error);
   if (!data) fail(error);
   Json choices = get(data, "choices");
   const char *s = trim(text(get(count(choices) ? at(choices, 0) : data, "message"), "content"));
-  if (!*s || strlen(s) > 16000 || matches(s, "(?s)^.{8001}")) fail("Model source is empty or too large");
+  if (program && (!*s || strlen(s) > 16000 || matches(s, "(?s)^.{8001}")))
+    fail("Model source is empty or too large");
+  if (!*s || strlen(s) > MARKDOWN_LIMIT) fail("Model reply is empty or exceeds 128 KiB");
   return s;
 }
 static char *resource(const char *path) {
@@ -225,7 +229,7 @@ static Json model(Json request) {
   add(messages,
       message("user", format("Task:\n%s\n\nEarlier executable turns:\n%s\n\nExecution evidence:\n%s",
                              trim(task), context, feedback)));
-  const char *source = complete(messages, request);
+  const char *source = complete(messages, request, true);
   char *unfenced = capture(source, "(?s)^\\x60{3}[^\\n]*\\n(.*)\\n\\x60{3}$");
   if (unfenced) source = trim(unfenced);
   if (!*source) fail("Empty model source");
@@ -233,7 +237,7 @@ static Json model(Json request) {
   set(out, "model", getenv("OPENSET_MODEL_NAME"));
   return out;
 }
-static Json agent(Json request, const char *action) {
+static Json agent(Json request, const char *action, Json *links) {
   bool local = !eq(action, "ask");
   const char *task = field(request, "prompt", 2000);
   const char *sid = text(request, "session");
@@ -256,6 +260,7 @@ static Json agent(Json request, const char *action) {
     if (get(request, "session") && *text(request, "session"))
       fail("Use a fresh conversation for a shared page");
     Json page = page_by_id(field(request, "wiki_id", 32)), turns = get(page, "followups");
+    *links = get(page, "links");
     add(history, message("user", text(page, "question")));
     add(history, message("assistant", text(page, "markdown")));
     for (size_t i = count(turns) > 3 ? count(turns) - 3 : 0; i < count(turns); i++) {
@@ -273,7 +278,7 @@ static Json agent(Json request, const char *action) {
   add(history, message("user", task));
   const char *reply = NULL;
   if (eq(action, "codex_reply"))
-    reply = field(request, "markdown", 16000);
+    reply = field(request, "markdown", MARKDOWN_LIMIT);
   else {
     const char *instructions =
         format("%s%s%s", resource("prompts/chat.txt"), resource("proofs/sets.typ"),
@@ -285,7 +290,8 @@ static Json agent(Json request, const char *action) {
     if (local) {
       set(out, "prompt",
           format("%s\nAnswer the last user question in this conversation. Give a short public progress "
-                 "update before a long answer. Use no tools or shell commands.\n%s",
+                 "update before a long answer. Keep updates to status only. Put all article text, math, "
+                 "and code in the final answer only. Use no tools or shell commands.\n%s",
                  instructions, encode(history)));
       return out;
     }
@@ -293,7 +299,7 @@ static Json agent(Json request, const char *action) {
     add(messages, message("system", instructions));
     for (size_t i = 0; i < count(history); i++)
       add(messages, at(history, i));
-    reply = complete(messages, request);
+    reply = complete(messages, request, false);
   }
   add(history, message("assistant", reply));
   set(out, "model", local ? "codex" : getenv("OPENSET_MODEL_NAME"));
@@ -335,16 +341,22 @@ static Json handle(Json request) {
                      : eq(action, "ford")   ? "ford-fulkerson"
                      : eq(action, "binary") ? "binary-search"
                                             : NULL;
+  if (eq(action, "graph")) {
+    char *data = graph_png(field(request, "dot", 8192), 100);
+    if (!data) fail("Could not render the Graphviz diagram.");
+    set(out, "png", data);
+    return out;
+  }
   if (demo) {
     set(out, "markdown", resource(format("proofs/%s.md", demo)));
     put(out, "check", check(resource(format("proofs/%s.typ", demo)), false));
   } else if (eq(action, "render")) {
-    set(out, "markdown", field(request, "markdown", 16000));
+    set(out, "markdown", field(request, "markdown", MARKDOWN_LIMIT));
     if (has(request, "wiki_id")) links = get(page_by_id(field(request, "wiki_id", 32)), "links");
   } else if (eq(action, "codex_prompt"))
-    return agent(request, action);
+    return agent(request, action, &links);
   else if (eq(action, "ask") || eq(action, "codex_reply"))
-    out = agent(request, action);
+    out = agent(request, action, &links);
   else
     fail("Unknown harness action");
   if (!get(request, "graphics") || yes(request, "graphics")) render(out, request, font, links);
@@ -353,12 +365,13 @@ static Json handle(Json request) {
 int main(int argc, char **argv) {
   if (argc < 2 || !mkdtemp(temporary)) return 1;
   atexit(finish);
-  Json request = parse(read_text(argv[1], 32768 * 6 + 1024));
+  bool revise = argc == 3 && eq(argv[2], "--revise-wiki");
+  Json request = parse(read_text(argv[1], revise ? 2 * CHAT_REQUEST_LIMIT : CHAT_REQUEST_LIMIT));
   if (!is(request, json_type_object)) fail("Expected a JSON object");
   Json result;
   if (argc == 3 && eq(argv[2], "--model"))
     result = model(request);
-  else if (argc == 3 && eq(argv[2], "--revise-wiki"))
+  else if (revise)
     result = revise_wiki(request);
   else
     result = handle(request);

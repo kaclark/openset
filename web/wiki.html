@@ -39,12 +39,21 @@
         <div id="pages" aria-live="polite"></div>
       </section>
       <section id="reader" hidden>
-        <aside>
-          <a class="back" href="/wiki.html">← Wiki index</a>
-          <details id="contents"><summary>On this page</summary><nav aria-label="Contents" id="outline"></nav></details>
-          <nav id="outlinks" class="related" aria-label="Links to" hidden><h2>Links to</h2></nav>
-          <nav id="backlinks" class="related" aria-label="Linked from" hidden><h2>Linked from</h2></nav>
-          <a id="download" download>Download Markdown</a>
+        <aside aria-label="Article navigation">
+          <button id="contents" type="button" aria-label="On this page" aria-expanded="true" aria-controls="sidebarContents">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M9 4v16"/>
+              <path class="chevron" d="m16.5 9-3 3 3 3"/>
+            </svg>
+            <span>On this page</span>
+          </button>
+          <div id="sidebarContents">
+            <nav aria-label="Contents" id="outline"></nav>
+            <nav id="outlinks" class="related" aria-label="Links to" hidden><h2>Links to</h2></nav>
+            <nav id="backlinks" class="related" aria-label="Linked from" hidden><h2>Linked from</h2></nav>
+            <a class="back" href="/wiki.html">← Wiki index</a>
+            <a id="download" download>Download Markdown</a>
+          </div>
         </aside>
         <article>
           <header>
@@ -58,6 +67,8 @@
     </main>
     <footer><span>openset</span></footer>
   </div>
+  <script src="/highlight.js" defer></script>
+  <script src="/mizar-highlight.js" defer></script>
   <script src="/wiki.js" defer></script>
 </body>
 </html>

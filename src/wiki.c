@@ -305,7 +305,7 @@ static Json transform(Json node, Term *terms, size_t n, bool web) {
   if (is(node, json_type_array)) {
     Json out = array();
     for (size_t i = 0; i < count(node);) {
-      if (!word(at(node, i))) {
+      if (!n || !word(at(node, i))) {
         add(out, transform(at(node, i++), terms, n, web));
         continue;
       }
@@ -322,6 +322,10 @@ static Json transform(Json node, Term *terms, size_t n, bool web) {
     return out;
   }
   const char *tag = text(node, "t");
+  /* Pandoc keeps hashes in raw inline code. Let its Typst writer escape
+   * names like Array#sort as literal text before checking compiler calls. */
+  if (!web && eq(tag, "Code") && strchr(str(at(get(node, "c"), 1)), '#'))
+    return inline_node("Str", at(get(node, "c"), 1));
   if (!*tag || eq(tag, "Link") || eq(tag, "Image") || eq(tag, "Math") || eq(tag, "Code") ||
       eq(tag, "CodeBlock") || eq(tag, "RawInline") || eq(tag, "RawBlock"))
     return node;
@@ -339,7 +343,8 @@ static Term *compile_links(Json links) {
   return terms;
 }
 char *linked_markup(const char *markdown, Json links, bool web) {
-  if (!count(links)) return pandoc(markdown, MARKDOWN, web ? "html5" : "typst");
+  bool inline_hash = !web && strchr(markdown, '#') && strchr(markdown, '`');
+  if (!count(links) && !inline_hash) return pandoc(markdown, MARKDOWN, web ? "html5" : "typst");
   Json doc = parse(pandoc(markdown, MARKDOWN, "json"));
   if (!doc) return NULL;
   put(doc, "blocks", transform(get(doc, "blocks"), compile_links(links), count(links), web));
@@ -366,7 +371,7 @@ static Term *inspect_prose(Json page, Json links) {
  * atomically and reject edits based on stale copies of the page. */
 Json revise_wiki(Json request) {
   const char *id = validate_id(field(request, "id", 32));
-  const char *previous = field(request, "previous", 16000), *md = field(request, "markdown", 16000);
+  const char *previous = field(request, "previous", MARKDOWN_LIMIT), *md = field(request, "markdown", MARKDOWN_LIMIT);
   Json page = page_by_id(id), links = get(page, "links");
   if (eq(text(page, "markdown"), md)) return load(id, false);
   if (!eq(text(page, "markdown"), previous)) fail("Wiki article has changed. Read it again before revising.");
@@ -438,7 +443,7 @@ static Json link_term(Json request, const char *id) {
       put(pending, "related", wiki_context(id, question));
       return pending;
     }
-    target = publish(question, field(request, "markdown", 16000), title);
+    target = publish(question, field(request, "markdown", MARKDOWN_LIMIT), title);
   }
   if (eq(target, id)) fail("Cannot link a page to itself");
   Json result = load(target, false);
@@ -597,7 +602,7 @@ Json wiki(Json request, const char *action) {
     return out;
   }
   if (eq(action, "wiki_publish")) {
-    return load(publish(field(request, "question", 2000), field(request, "markdown", 16000),
+    return load(publish(field(request, "question", 2000), field(request, "markdown", MARKDOWN_LIMIT),
                         has(request, "title") ? field(request, "title", 160) : NULL),
                 false);
   }
@@ -612,7 +617,7 @@ Json wiki(Json request, const char *action) {
   if (eq(action, "wiki_find_links")) return find_links(request, id, false);
   if (eq(action, "wiki_find_outlinks")) return find_links(request, id, true);
   if (eq(action, "wiki_append")) {
-    const char *q = field(request, "question", 2000), *md = field(request, "markdown", 16000),
+    const char *q = field(request, "question", 2000), *md = field(request, "markdown", MARKDOWN_LIMIT),
                *key = digest(q, md);
     execute("BEGIN IMMEDIATE");
     Json source = load(id, false);

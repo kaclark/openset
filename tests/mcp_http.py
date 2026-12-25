@@ -111,7 +111,7 @@ for name, tool in tools.items():
 
 exchange = {"question": "What is an inverse?", "markdown": "# Inverses\n\n$$f(g(x))=x.$$"}
 for bad in ({}, {"question":"No answer"}, {**exchange, "session":"private"},
-            {**exchange, "action":"list"}, {**exchange, "title":" "}, {**exchange, "markdown":"x"*16001}):
+            {**exchange, "action":"list"}, {**exchange, "title":" "}, {**exchange, "markdown":"x"*131073}):
     call("openset_publish_wiki_page", bad, error=True)
 assert not call("openset_list_wiki_pages")["structuredContent"]["pages"]
 page = call("openset_publish_wiki_page", exchange, version=modern)["structuredContent"]
@@ -218,6 +218,17 @@ if shutil.which("pandoc"):
     assert len({p["id"] for p in draft["related"]}) == 8
     assert all(len(p["excerpt"].encode()) <= 2200 for p in draft["related"])
     assert draft["related"][0]["id"] == far and "水" in draft["related"][0]["excerpt"]
+
+# 128 KiB of UTF-8 can exceed the old HTTP body limit after JSON escaping.
+large = "é" * 65536
+for tool in ("openset_publish_wiki_page", "openset_append_wiki_page", "openset_link_wiki_term"):
+    assert tools[tool]["inputSchema"]["properties"]["markdown"]["maxLength"] == 131072
+long_id = call("openset_publish_wiki_page", {"question":"Long article", "markdown":large})["structuredContent"]["id"]
+args = {"id":long_id, "question":"Long reply", "markdown":large}
+call("openset_append_wiki_page", args)
+call("openset_append_wiki_page", dict(args, markdown=large+"!"), error=True)
+saved = call("openset_get_wiki_page", {"id":long_id})["structuredContent"]
+assert saved["markdown"] == saved["followups"][0]["markdown"] == large
 
 for query in ("Ford Fulkerson", "Ford-Fulkerson", "GLIB_005:19"):
     matches = call("openset_search_mizar", {"query": query})["structuredContent"]["matches"]

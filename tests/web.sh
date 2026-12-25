@@ -32,6 +32,8 @@ if curl -fsS "http://127.0.0.1:$port/" | grep -Eq 'SETTYP|ARCADE|WRITE A SET|FIN
 fi
 curl -fsS "http://127.0.0.1:$port/examples.html" | grep -q 'example-gallery'
 curl -fsS "http://127.0.0.1:$port/wiki.html" | grep -q 'Wiki · openset'
+curl -fsS "http://127.0.0.1:$port/wiki.html" | grep -q 'aria-controls="sidebarContents"'
+curl -fsS "http://127.0.0.1:$port/wiki.css" | grep -q '#reader.sidebar-collapsed'
 curl -fsS "http://127.0.0.1:$port/wiki.js" | grep -q 'wiki_get'
 curl -fsS "http://127.0.0.1:$port/examples.html" | grep -q 'Examples · openset'
 curl -fsS "http://127.0.0.1:$port/theorems.html" | grep -q 'Theorems · openset'
@@ -48,7 +50,7 @@ curl -fsS "http://127.0.0.1:$port/api/agents/model/status" >"$json"
 grep -q '"enabled":false' "$json"
 curl -fsS "http://127.0.0.1:$port/manifest.json" >"$json"
 grep -q '"display": "standalone"' "$json"
-curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v18'
+curl -fsS "http://127.0.0.1:$port/sw.js" | grep -q 'openset-shell-v21'
 curl -fsS "http://127.0.0.1:$port/mizar-highlight.js" | grep -q 'highlightMizar'
 curl -fsS "http://127.0.0.1:$port/settyp-wasm.wasm" >"$png"
 test "$(od -An -tx1 -N4 "$png" | tr -d ' \n')" = '0061736d'

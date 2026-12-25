@@ -39,6 +39,8 @@ RUN set -eu; \
     curl -fLsS --retry 3 -o typst.tar.xz "https://github.com/typst/typst/releases/download/v0.15.1/typst-${cpu}-unknown-linux-musl.tar.xz"; \
     echo "$typst_sha  typst.tar.xz" | sha256sum -c -; \
     tar -xJf typst.tar.xz --strip-components=1 "typst-${cpu}-unknown-linux-musl/typst"
+COPY tools/install-diagraph.sh ./
+RUN sh install-diagraph.sh
 
 FROM debian:bookworm-slim
 
@@ -59,6 +61,8 @@ COPY --from=wasm /app/web/settyp-wasm.js /app/web/settyp-wasm.wasm ./web/
 COPY examples/*.typ ./examples/
 COPY examples/catalog.json ./examples/
 COPY --from=typeset /bin-tools/pandoc /bin-tools/typst /usr/local/bin/
+COPY --from=typeset /bin-tools/.build/typst-packages/ ./.build/typst-packages/
+COPY templates/ ./templates/
 COPY src/deduction.py src/mizar_bridge.py ./src/
 COPY prompts/ ./prompts/
 COPY third_party/jetbrains-mono/ ./third_party/jetbrains-mono/

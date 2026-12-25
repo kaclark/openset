@@ -1,5 +1,6 @@
 #ifndef OPENSET_CHAT_H
 #define OPENSET_CHAT_H
+#include "chat_limits.h"
 #include <json-c/json.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -7,6 +8,10 @@
 #include <string.h>
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include <pcre2.h>
+
+/* Keep code boundaries identical in the graphics worker and text viewer.
+ * The two captures contain the language tag and the original source. */
+#define CODE_FENCE "(?ms)^[ ]{0,3}\\x60{3}[ \\t]*([\\w.+-]*)[ \\t]*\\r?\\n(.*?)^[ ]{0,3}\\x60{3}[ \\t]*\\r?$"
 
 /* Objects and strings live for one request (one command in the viewer).
  * put/add retain references. Keep persistent history separately. */

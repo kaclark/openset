@@ -9,7 +9,7 @@ terminal. The browser editor, [MCP tools](#connect-an-agent-with-mcp), and
 ## Quick start
 
 Run these commands from the repository root. Docker Compose builds the server,
-including the Mizar index, Pandoc, Typst, and the native C viewer. On Linux
+including the Mizar index, Pandoc, Typst, Graphviz via Diagraph, and the native C viewer. On Linux
 you can copy the viewer from the container if your system has compatible
 runtime libraries. To compile locally instead, see [Terminal viewer](#terminal-viewer).
 [Chat](#ask-codex-in-the-viewer) uses your local Codex CLI and login by default.
@@ -114,7 +114,7 @@ in your shell environment. An explicit `--font` takes precedence.
 The Docker image includes Libertinus Serif (default), [JetBrains Mono](third_party/jetbrains-mono/README.md),
 New Computer Modern, DejaVu Sans Mono, DejaVu Sans and DejaVu Serif.
 OpenSet uses the selected family for rendered prose and headings. Equations
-use New Computer Modern Math. The prompt, live preview and selectable
+use New Computer Modern Math. The prompt, progress updates and selectable
 source use your terminal's font.
 
 ### Ask Codex in the viewer
@@ -136,12 +136,19 @@ For one answer from the shell, run
 ./openset --graphics kitty --ask "Explain binary search in set theory."
 ```
 
-While Codex works, the viewer shows elapsed time, public updates and a
-three-line live preview. The typeset reply replaces the preview in normal
-scrollback. Proofs and other fenced code stay selectable with syntax
+While Codex works, the viewer shows public updates and a single status line
+with elapsed time and bytes received. It collects the draft silently and
+displays the finished reply once in normal scrollback.
+Proofs and other fenced code stay selectable with syntax
 highlighting. Set `NO_COLOR=1` to turn off terminal text colors. Redirected
 output contains the final answer and any verdict without progress or ANSI
 escapes. Press `Ctrl-c` while Codex is working to cancel the request.
+
+Local Codex has **60 minutes per question** by default. To set a different
+deadline, use seconds. For example, `./openset --codex-timeout 1800` allows
+30 minutes. The flag takes precedence over `OPENSET_CODEX_TIMEOUT`.
+After a timeout, press the up arrow to recall the question. OpenSet
+publishes a wiki follow-up only after it receives a completed answer.
 
 ![A live Codex conversation in Kitty and tmux with typeset equations, highlighted OpenSet source and a PROVED verdict](docs/terminal-codex.png)
 
@@ -186,8 +193,11 @@ feedback. A repeat save returns the existing page and preserves its title.
 After `/new`, ask another question before saving.
 
 The [wiki index](http://127.0.0.1:7980/wiki.html) searches titles,
-questions and answers. The browser renders equations in MathML, provides
-section links and downloads the original Markdown. To read a page in
+questions and answers. The browser renders equations in MathML. Click
+**On this page** to collapse the sidebar and widen the article. The small
+panel icon reopens the outline, related pages and Markdown download.
+The browser remembers your desktop preference. On narrow screens the
+outline starts closed. To read a page in
 Kitty with your current font, use `/wiki ID` or `/wiki TITLE`. Published answers are shared
 with everyone who can access the server and survive chat expiry. Publication
 does not certify a proof.
@@ -196,6 +206,10 @@ does not certify a proof.
 
 Open a page in the interactive viewer. **When the shared wiki banner is
 visible, each new question and its answer are published on that page.**
+Graphics terminals show the typeset answer, selectable code and a link.
+If a section fails to render, the viewer warns you and keeps its source in
+the saved page. In text mode, wiki writes show the link and any proof
+verdict. Use `/wiki TITLE` or `/history N` to read the text on demand.
 Type `/leave` to return to your previous chat. To read a page without
 entering that mode, run `./openset --wiki "Lambert W Function"` from the shell.
 
@@ -214,6 +228,53 @@ in prose, ignoring case, including in later answers. Equations, code, and
 existing links are left alone. Kitty underlines the terms in the images
 and prints their URLs underneath. Type `/wiki Holomorphic` to follow a link
 inside the viewer. The destination page also lists its sources.
+
+#### Graphs and trees
+
+Ask for a graph, network, tree or flow diagram in the viewer. OpenSet uses
+[Diagraph](https://typst.app/universe/package/diagraph/) to run Graphviz
+inside Typst on the server. The wiki loads each diagram as you approach it.
+Kitty displays the same transparent diagrams in scrollback.
+
+For an MCP article, follow-up or local Markdown file, put a complete Graphviz
+graph inside a `dot` or `graphviz` fence. A quoted graph name supplies the
+browser's alternative text. Include isolated vertices explicitly.
+
+````markdown
+```dot
+graph "A path of three vertices and one isolated vertex" {
+  rankdir=LR
+  1 -- 2 -- 3
+  4
+}
+```
+````
+
+Use `digraph` and `->` for directed edges. Labels are plain text. Each
+diagram can use up to 8,192 UTF-8 bytes. To show DOT as a code example,
+use a `text` fence. The original DOT stays in the downloaded Markdown.
+
+#### Code examples
+
+The wiki builder labels code examples with their language. The same
+Markdown works in articles and follow-ups published through MCP. Put the
+language after the opening backticks and leave a blank line before the block.
+
+````markdown
+For a real input $x$, compute its square.
+
+```c
+double square(double x) {
+    return x * x;
+}
+```
+````
+
+The browser highlights languages supported by Pandoc, including `c`, `cpp`,
+`python`, `javascript`, `bash` and `sql`. It also recognizes `openset`
+and `mizar`. Each block has a **Copy** button. Use `text` for plain output.
+The terminal colors code locally and keeps it selectable alongside the
+typeset equations. Set `NO_COLOR=1` to disable terminal colors.
 
 #### What the model sees
 
@@ -618,8 +679,12 @@ Local Codex clients send `codex_prompt` with `prompt`, pass the returned
 in both requests for follow-ups. Set `columns` to the terminal width. With
 graphics enabled, read `png` for a short answer or ordered `parts` for longer
 answers and fenced code. Each part has either `png` and `markdown`, or
-`source` and `language`. If rendering fails for a section, its Markdown is
-returned as source alongside the other typeset sections. Set `graphics` to
+`source` and `language`. When a response includes `next_part`, send a
+`render` request with the full original Markdown, the same display settings
+and `part` set to that integer. Repeat until `next_part` is absent. The viewer
+does this automatically and saves the complete answer once. A failed
+section has `fallback: true` and the original Markdown in `source`, so
+clients can distinguish it from a Markdown code example. Set `graphics` to
 `false` to omit images.
 
 The `fonts` action returns a map of font identifiers to family names, the
@@ -636,10 +701,12 @@ and identifiers from that map.
 - The Compose `proofs` volume mounts at `/app/state`. A native server uses
   `OPENSET_STATE_DIR` or `./state`. The SQLite database stores proofs, wiki
   pages and model sessions, with a 64 MiB limit at the default page size.
-- Programs are limited to 32,768 UTF-8 bytes. The harness accepts 16,000 bytes
-  of Markdown or 2,000 bytes per model prompt. Evaluation and `/api/prove`
-  have a five-second wall limit. Each harness request has 28 seconds.
-  The viewer allows up to 180 seconds for local Codex between requests.
+- Programs are limited to 32,768 UTF-8 bytes. The harness accepts up to
+  131,072 UTF-8 bytes (128 KiB) per Markdown answer, wiki article or follow-up
+  and 2,000 bytes per model prompt. Models may impose their own output limits.
+  Evaluation and `/api/prove` have a five-second wall limit. Each harness
+  request has 28 seconds. Local Codex runs between requests with its own
+  configurable 3,600-second deadline.
 - The server runs workers with CPU, memory, and output limits. Browser
   requests and WebSocket connections support the same origin and
   `https://openset.piprocess.org`. The vendored facil.io revision is recorded
@@ -653,10 +720,13 @@ On Debian or Ubuntu these additional packages are `pkg-config libfreetype6-dev
 libpng-dev libsqlite3-dev fonts-dejavu-core python3`. The build links
 `libsqlite3.so.0` by default. Override `SQLITE_LIBS` for a different library.
 The native server needs Pandoc and Typst on its `PATH` for graphical viewer
-output. The Docker image includes Pandoc 3.15 and Typst 0.15.1.
+output. The Docker image includes Pandoc 3.15, Typst 0.15.1 and Diagraph
+0.3.8. For a native server, `make diagraph` uses curl to download the pinned
+Typst package and checks its SHA-256 digest. Diagram rendering works offline
+after installation.
 
 ```sh
-make all mml-index
+make all mml-index diagraph
 ./settyp examples/sets.typ
 ./settyp --prove examples/proofs.typ
 ./settyp --prove proofs/sets.typ
